@@ -935,7 +935,10 @@ async def auto_ffilter(client, msg, spoll=False):
     else:
         btn.append([InlineKeyboardButton(text="1/1", callback_data="pages")])
 
-    imdb = await get_poster(search, file=(files[0]).file_name) if settings["imdb"] else None
+    from utils import get_admin_settings
+    _adm_cfg = await get_admin_settings()
+    _imdb_on = bool(settings.get("imdb", False) or _adm_cfg.get("imdb", False))
+    imdb = await get_poster(search, file=(files[0]).file_name) if _imdb_on else None
     TEMPLATE = settings['template']
     if imdb:
         cap = TEMPLATE.format(
@@ -960,9 +963,9 @@ async def auto_ffilter(client, msg, spoll=False):
             await message.reply_photo(photo=poster, caption=cap[:1024], reply_markup=InlineKeyboardMarkup(btn))
         except Exception as e:
             logger.exception(e)
-            await message.reply_photo(photo=NOR_IMG, caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+            await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
     else:
-        await message.reply_photo(photo=NOR_IMG, caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+        await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
 
     if spoll:
         await msg.message.delete()

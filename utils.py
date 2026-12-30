@@ -116,7 +116,98 @@ async def is_subscribed(bot, query=None, userid=None):
     return invite_links
 
 
+
+async def _fast_imdb_fetch(query: str, is_id: bool = False):
+    """Fast API-key-free IMDb lookup via IMDb suggestion API + JSON-LD, with Cinemagoer fallback."""
+    import json
+    from urllib.parse import quote
+    sess = await get_http_session()
+    imdb_id = None
+    title_hint = query
+    year_hint = None
+    poster_hint = None
+
+    if is_id:
+        imdb_id = str(query).lstrip("t")
+    else:
+        clean_q = re.sub(r"\s+", " ", query.strip())
+        sug_url = f"https://v3.sg.media-imdb.com/suggestion/x/{quote(clean_q)}.json"
+        try:
+            async with sess.get(sug_url, timeout=aiohttp.ClientTimeout(total=4)) as resp:
+                if resp.status == 200:
+                    data = await resp.json(content_type=None)
+                    items = [d for d in (data.get("d") or []) if str(d.get("id", "")).startswith("tt")]
+                    if items:
+                        top = items[0]
+                        imdb_id = top["id"].lstrip("t")
+                        title_hint = top.get("l") or clean_q
+                        year_hint = top.get("y")
+                        poster_hint = (top.get("i") or {}).get("imageUrl")
+        except Exception:
+            pass
+
+    if imdb_id:
+        tt_id = f"tt{imdb_id}"
+        page_url = f"https://www.imdb.com/title/{tt_id}/"
+        try:
+            headers = {"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9"}
+            async with sess.get(page_url, headers=headers, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                if resp.status == 200:
+                    html_txt = await resp.text()
+                    m = re.search(r'<script type="application/ld\+json">(.*?)</script>', html_txt, re.DOTALL)
+                    if m:
+                        ld = json.loads(m.group(1))
+                        genres = ld.get("genre") or []
+                        if isinstance(genres, str):
+                            genres = [genres]
+                        agg = ld.get("aggregateRating") or {}
+                        actors = [a.get("name") for a in (ld.get("actor") or []) if isinstance(a, dict) and a.get("name")]
+                        directors = [d.get("name") for d in (ld.get("director") or []) if isinstance(d, dict) and d.get("name")]
+                        pub_date = ld.get("datePublished") or year_hint or "N/A"
+                        yr = str(pub_date)[:4] if pub_date and str(pub_date)[:4].isdigit() else year_hint
+                        return {
+                            "title": ld.get("name") or title_hint,
+                            "votes": agg.get("ratingCount") or "N/A",
+                            "aka": "N/A",
+                            "seasons": "N/A",
+                            "box_office": "N/A",
+                            "localized_title": ld.get("alternateName") or ld.get("name") or title_hint,
+                            "kind": ld.get("@type", "movie").lower(),
+                            "imdb_id": tt_id,
+                            "cast": ", ".join(actors[:10]) or "N/A",
+                            "runtime": ld.get("duration", "N/A"),
+                            "countries": "N/A",
+                            "certificates": ld.get("contentRating") or "N/A",
+                            "languages": "N/A",
+                            "director": ", ".join(directors[:5]) or "N/A",
+                            "writer": "N/A",
+                            "producer": "N/A",
+                            "composer": "N/A",
+                            "cinematographer": "N/A",
+                            "music_team": "N/A",
+                            "distributors": "N/A",
+                            "release_date": pub_date,
+                            "year": yr or "N/A",
+                            "genres": ", ".join(genres) or "N/A",
+                            "poster": ld.get("image") or poster_hint,
+                            "plot": (ld.get("description") or "")[:800],
+                            "rating": str(agg.get("ratingValue") or "N/A"),
+                            "url": page_url,
+                        }
+        except Exception:
+            pass
+    return None
+
 async def get_poster(query, bulk=False, id=False, file=None):
+    cache_key = f"imdb:{id}:{query}"
+    if not bulk:
+        cached = get_cached_imdb(cache_key)
+        if not is_miss(cached):
+            return cached
+        fast_res = await _fast_imdb_fetch(str(query), is_id=bool(id))
+        if fast_res:
+            set_cached_imdb(cache_key, fast_res)
+            return fast_res
     if not id:
         query_norm = (query.strip()).lower()
         title = query_norm

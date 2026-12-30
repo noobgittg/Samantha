@@ -53,9 +53,9 @@ async def save_group(bot, message):
                     except:
                         pass
                 temp.MELCOW['welcome'] = await message.reply(f"<b>Hey , {u.mention}, Welcome to {message.chat.title}</b>")
-        if settings["auto_delete"]:
-            await asyncio.sleep(600)
-            await (temp.MELCOW['welcome']).delete()
+        if settings.get("auto_delete") and temp.MELCOW.get('welcome'):
+            from utils import schedule_delete
+            schedule_delete(temp.MELCOW['welcome'], 600.0)
                 
                
 

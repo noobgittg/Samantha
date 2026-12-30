@@ -80,7 +80,6 @@ async def answer(bot, query):
     # 🗄️ ꜰᴇᴛᴄʜ ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ
     logger.info(f"🗄️ ꜰᴇᴛᴄʜɪɴɢ ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ ꜰᴏʀ '{string}' (ᴛʏᴘᴇ: {file_type}, ᴏꜰꜰꜱᴇᴛ: {offset})")
     files, next_offset, total = await get_search_results(
-        query.from_user.id,
         string,
         file_type=file_type,
         max_results=10,

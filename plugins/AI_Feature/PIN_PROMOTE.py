@@ -1,3 +1,4 @@
+import pyrogram
 from pyrogram import Client, filters, enums
 from pyrogram.types import Message
 from pyrogram.types import *
@@ -65,7 +66,6 @@ async def unpinall_handler(client, message: Message):
 
 @Client.on_message(filters.command("promote") & filters.group)
 async def promoting(client, message):
-     global new_admin
      if not message.reply_to_message:
          return await message.reply("use this command reply")
      reply = message.reply_to_message
@@ -100,7 +100,6 @@ async def promoting(client, message):
 
 @Client.on_message(filters.command("demote") & filters.group)
 async def demote(client, message):
-     global new_admin
      if not message.reply_to_message:
          return await message.reply("use this command reply")
      reply = message.reply_to_message

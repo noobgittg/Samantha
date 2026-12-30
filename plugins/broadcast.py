@@ -1,3 +1,4 @@
+from plugins.flood_shield import open_breaker, safe_edit_text
 import datetime
 import time
 import asyncio
@@ -157,7 +158,12 @@ async def process_broadcast_batch(
                     
         except FloodWait as e:
             logger.warning(f"Flood wait {e.value}s for {item_id}")
-            await asyncio.sleep(e.value)
+            wait_s = int(getattr(e, 'value', 0) or 0)
+            if wait_s > 20:
+                open_breaker(item_id, wait_s, 'broadcast')
+                failed += 1
+                continue
+            await asyncio.sleep(wait_s)
             # Retry once
             try:
                 success_flag, status = await broadcast_messages(int(item_id), message_obj)
@@ -182,7 +188,7 @@ async def user_broadcast(bot: Client, message: Message):
     b_msg = message.reply_to_message
     
     # ⚡ Cache check
-    cache_key = f"broadcast_{b_msg.message_id}"
+    cache_key = f"broadcast_{b_msg.id}"
     cached_result = await broadcast_cache.get(cache_key)
     if cached_result:
         await message.reply_text(cached_result)
@@ -195,7 +201,7 @@ async def user_broadcast(bot: Client, message: Message):
     
     # ⚡ Batch processing (100 users per batch)
     batch_size = 100
-    user_list = [user['id'] async for user in users]
+    user_list = [user['id'] for user in users]
     
     for i in range(0, len(user_list), batch_size):
         batch = user_list[i:i + batch_size]
@@ -241,7 +247,7 @@ async def group_broadcast(bot: Client, message: Message):
     b_msg = message.reply_to_message
     
     # ⚡ Cache check
-    cache_key = f"group_broadcast_{b_msg.message_id}"
+    cache_key = f"group_broadcast_{b_msg.id}"
     cached_result = await broadcast_cache.get(cache_key)
     if cached_result:
         await message.reply_text(cached_result)
@@ -254,7 +260,7 @@ async def group_broadcast(bot: Client, message: Message):
     
     # ⚡ Batch processing (50 groups per batch for safety)
     batch_size = 50
-    chat_list = [chat['id'] async for chat in chats]
+    chat_list = [chat['id'] for chat in chats]
     
     for i in range(0, len(chat_list), batch_size):
         batch = chat_list[i:i + batch_size]

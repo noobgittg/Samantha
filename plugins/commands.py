@@ -53,7 +53,7 @@ async def start(client, message):
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
         await message.reply_photo(
-            photo=random.choice(PICS),
+            photo=(random.choice(PICS) if PICS else NOR_IMG),
             caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
             reply_markup=reply_markup,
             parse_mode=enums.ParseMode.HTML
@@ -81,7 +81,7 @@ async def start(client, message):
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
         await message.reply_photo(
-            photo=random.choice(PICS),
+            photo=(random.choice(PICS) if PICS else NOR_IMG),
             caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
             reply_markup=reply_markup,
             parse_mode=enums.ParseMode.HTML
@@ -132,7 +132,7 @@ async def start(client, message):
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
         await message.reply_photo(
-            photo=random.choice(PICS),
+            photo=(random.choice(PICS) if PICS else NOR_IMG),
             caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
             reply_markup=reply_markup,
             parse_mode=enums.ParseMode.HTML
@@ -183,8 +183,13 @@ async def start(client, message):
                     protect_content=msg.get('protect', False),
                 )
             except FloodWait as e:
-                await asyncio.sleep(e.x)
-                logger.warning(f"Floodwait of {e.x} sec.")
+                from plugins.flood_shield import open_breaker
+                wait_s = int(getattr(e, 'value', 0) or 0)
+                if wait_s > 20:
+                    open_breaker(message.chat.id, wait_s, 'batch')
+                    break
+                await asyncio.sleep(wait_s)
+                logger.warning(f"Floodwait of {e.value} sec.")
                 await client.send_cached_media(
                     chat_id=message.from_user.id,
                     file_id=msg.get("file_id"),
@@ -210,7 +215,7 @@ async def start(client, message):
         diff = int(l_msg_id) - int(f_msg_id)
         async for msg in client.iter_messages(int(f_chat_id), int(l_msg_id), int(f_msg_id)):
             if msg.media:
-                media = getattr(msg, msg.media)
+                media = getattr(msg, msg.media.value) if msg.media else None
                 if BATCH_FILE_CAPTION:
                     try:
                         f_caption = BATCH_FILE_CAPTION.format(file_name=getattr(media, 'file_name', ''),
@@ -220,13 +225,18 @@ async def start(client, message):
                         logger.exception(e)
                         f_caption = getattr(msg, 'caption', '')
                 else:
-                    media = getattr(msg, msg.media)
+                    media = getattr(msg, msg.media.value) if msg.media else None
                     file_name = getattr(media, 'file_name', '')
                     f_caption = getattr(msg, 'caption', file_name)
                 try:
                     await msg.copy(message.chat.id, caption=f_caption, protect_content=True if protect == "/pbatch" else False)
                 except FloodWait as e:
-                    await asyncio.sleep(e.x)
+                    from plugins.flood_shield import open_breaker
+                    wait_s = int(getattr(e, 'value', 0) or 0)
+                    if wait_s > 20:
+                        open_breaker(message.chat.id, wait_s, 'batch')
+                        break
+                    await asyncio.sleep(wait_s)
                     await msg.copy(message.chat.id, caption=f_caption, protect_content=True if protect == "/pbatch" else False)
                 except Exception as e:
                     logger.exception(e)
@@ -237,7 +247,12 @@ async def start(client, message):
                 try:
                     await msg.copy(message.chat.id, protect_content=True if protect == "/pbatch" else False)
                 except FloodWait as e:
-                    await asyncio.sleep(e.x)
+                    from plugins.flood_shield import open_breaker
+                    wait_s = int(getattr(e, 'value', 0) or 0)
+                    if wait_s > 20:
+                        open_breaker(message.chat.id, wait_s, 'batch')
+                        break
+                    await asyncio.sleep(wait_s)
                     await msg.copy(message.chat.id, protect_content=True if protect == "/pbatch" else False)
                 except Exception as e:
                     logger.exception(e)
@@ -276,14 +291,22 @@ async def start(client, message):
     if f_caption is None:
         f_caption = f"{files.file_name}"
 
+    from utils import get_admin_settings
+    cfg = await get_admin_settings()
+    base = (cfg.get("base_url") or BASE_URL or "").strip().rstrip("/")
+    kb_rows = []
+    if base and cfg.get("stream_watch", True):
+        kb_rows.append([
+            InlineKeyboardButton('🎬 ᴡᴀᴛᴄʜ', url=f"{base}/watch/{file_id}"),
+            InlineKeyboardButton('📦 ᴅᴏᴡɴʟᴏᴀᴅ', url=f"{base}/dl/{file_id}"),
+        ])
+    kb_rows.append([InlineKeyboardButton('Uᴘᴅᴀᴛᴇs Cʜᴀɴɴᴇʟ', url=CHNL_LNK)])
     await client.send_cached_media(
         chat_id=message.from_user.id,
         file_id=file_id,
         caption=f_caption,
         protect_content=True if pre == 'filep' else False,
-        reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton('Uᴘᴅᴀᴛᴇs Cʜᴀɴɴᴇʟ', url=CHNL_LNK)]]
-        )
+        reply_markup=InlineKeyboardMarkup(kb_rows)
     )
     await message.reply_text("✅ **ғɪʟᴇ sᴇɴᴛ sᴜᴄᴄᴇssғᴜʟʟʏ !**")
     return
@@ -433,7 +456,7 @@ async def settings(client, message):
         return
 
     st = await client.get_chat_member(grp_id, userid)
-    if st.status not in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER] and str(userid) not in ADMINS:
+    if st.status not in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER] and userid not in ADMINS:
         return
 
     settings = await get_settings(grp_id)
@@ -534,7 +557,7 @@ async def save_template(client, message):
         return
 
     st = await client.get_chat_member(grp_id, userid)
-    if st.status not in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER] and str(userid) not in ADMINS:
+    if st.status not in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER] and userid not in ADMINS:
         return
 
     if len(message.command) < 2:
@@ -615,7 +638,8 @@ async def requests(bot, message):
         success = False
 
     if success:
-        btn = [[InlineKeyboardButton('Vɪᴇᴡ Rᴇᴏ̨ᴜᴇsᴛ', url=f"{reported_post.link}")]]
+        req_link = message.reply_to_message.link if message.reply_to_message else message.link
+        btn = [[InlineKeyboardButton('Vɪᴇᴡ Rᴇᴏ̨ᴜᴇsᴛ', url=f"{req_link}")]]
         await message.reply_text("<b>✅ ʏᴏᴜʀ ʀᴇǫᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴀᴅᴅᴇᴅ. ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn))
 
 # --------------------- SEND MESSAGE TO USER ---------------------
@@ -628,7 +652,7 @@ async def send_msg(bot, message):
         try:
             user = await bot.get_users(target_id)
             users = await db.get_all_users()
-            async for usr in users:
+            for usr in users:
                 out += f"{usr['id']}\n"
             if str(user.id) in out:
                 await message.reply_to_message.copy(int(user.id))

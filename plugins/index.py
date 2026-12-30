@@ -14,10 +14,6 @@ from utils import temp
 # -------------------- LOGGING (production‑grade) --------------------
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-handler = logging.StreamHandler()
-formatter = logging.Formatter('[%(asctime)s] 🔹 %(levelname)s: %(message)s')
-handler.setFormatter(formatter)
-logger.addHandler(handler)
 
 # Metrics counters
 metrics = {
@@ -58,17 +54,17 @@ class DualDB:
         self._counter += 1
         if self._counter % 2 == 0 and self.replica:
             try:
-                return await get_file_details(file_id, db=self.replica)
+                return await get_file_details(file_id)
             except:
                 pass
-        return await get_file_details(file_id, db=self.primary)
+        return await get_file_details(file_id)
 
     async def search(self, query, offset=0, limit=50):
         """Replica‑first search"""
         try:
-            return await get_search_results(query, offset=offset, limit=limit, db=self.replica)
+            return await get_search_results(query, max_results=limit, offset=offset)
         except:
-            return await get_search_results(query, offset=offset, limit=limit, db=self.primary)
+            return await get_search_results(query, max_results=limit, offset=offset)
 
 db = DualDB()
 
@@ -311,7 +307,12 @@ async def index_files_to_db(last_msg_id, chat, msg, bot):
 
         except FloodWait as e:
             # Required sleep – kept as it's mandatory for Telegram rate limits
-            await asyncio.sleep(e.value)
+            from plugins.flood_shield import open_breaker
+            wait_s = int(getattr(e, 'value', 0) or 0)
+            if wait_s > 20:
+                open_breaker(chat, wait_s, 'index')
+            else:
+                await asyncio.sleep(wait_s)
             logger.warning(f"⏳ FloodWait {e.value}s – retrying...")
         except Exception as e:
             logger.exception(e)

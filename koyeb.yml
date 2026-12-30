@@ -1,3 +1,11 @@
 build:
   docker:
-      worker: Dockerfile
+    dockerfile: Dockerfile
+run:
+  ports:
+    - port: 8080
+      protocol: http
+  health_checks:
+    - http:
+        port: 8080
+        path: /health

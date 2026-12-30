@@ -1,3 +1,4 @@
+from plugins.flood_shield import http_get_json
 import os
 from pyrogram import Client, filters, enums
 from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant, MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
@@ -135,13 +136,10 @@ async def imdb_search_single(client, message):
 
     movie_name = " ".join(message.command[1:])
     url = f"https://moviedetails.apinepdev.workers.dev/?moviename={movie_name}"
-    response = requests.get(url)
-
-    if response.status_code != 200:
-        await message.reply_text("⚠️ API request failed. Try again later.")
+    mv = await http_get_json(url)
+    if not mv:
+        await message.reply_text("⚠️ ᴀᴘɪ ʀᴇǫᴜᴇꜱᴛ ꜰᴀɪʟᴇᴅ. ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.")
         return
-
-    mv = response.json()
 
     if mv.get("Response") == "True":
         caption = f"""✨ <b>{mv.get('Title')}</b> ✨

@@ -2531,11 +2531,14 @@ async def style(c, m):
     if style == 'frozen':
         cls = Fonts.frozen
 
-    r, oldtxt = m.message.reply_to_message.text.split(None, 1) 
+    if not m.message.reply_to_message or not m.message.reply_to_message.text:
+        return
+    parts = m.message.reply_to_message.text.split(None, 1)
+    oldtxt = parts[1] if len(parts) > 1 else parts[0] 
     new_text = cls(oldtxt)            
     try:
         await m.message.edit_text(f"`{new_text}`\n\n👆 Click To Copy", reply_markup=m.message.reply_markup)
     except Exception as e:
-        print(e)
+        pass
 
 

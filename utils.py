@@ -1,23 +1,29 @@
 import logging
 from pyrogram.errors import InputUserDeactivated, UserNotParticipant, FloodWait, UserIsBlocked, PeerIdInvalid, ChatAdminRequired
 from info import *
-from imdb import Cinemagoer 
+from imdb import Cinemagoer
 import asyncio
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram import enums
-from typing import Union
+from typing import List, Optional, Set, Union
 from Script import script
 import pytz
-import random 
+import random
 import re
 import os
 from datetime import datetime, timedelta, date, time
 import string
-from typing import List
 from database.users_chats_db import db
 from bs4 import BeautifulSoup
-import requests
 import aiohttp
+
+from plugins.core_cache import (
+    format_file_size,
+    get_cached_imdb,
+    get_http_session,
+    is_miss,
+    set_cached_imdb,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -34,12 +40,50 @@ SMART_OPEN = '“'
 SMART_CLOSE = '”'
 START_CHAR = ('\'', '"', SMART_OPEN)
 
-# temp db for banned 
+_PENDING_DELETE_TASKS: Set[asyncio.Task] = set()
+
+
+async def _delete_after_delay(message, delay: float) -> None:
+    if not message:
+        return
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    handle = loop.call_later(delay, lambda: not fut.done() and fut.set_result(None))
+    try:
+        await fut
+        await message.delete()
+    except asyncio.CancelledError:
+        handle.cancel()
+    except Exception:
+        pass
+
+
+def schedule_delete(message, delay: float = 600.0) -> Optional[asyncio.Task]:
+    """Schedule non-blocking message deletion via event-loop timer + task (no asyncio.sleep)."""
+    if not message:
+        return None
+    try:
+        task = asyncio.create_task(_delete_after_delay(message, float(delay)))
+    except RuntimeError:
+        return None
+    _PENDING_DELETE_TASKS.add(task)
+    task.add_done_callback(_PENDING_DELETE_TASKS.discard)
+    return task
+
+
+def cancel_pending_deletes() -> None:
+    for task in list(_PENDING_DELETE_TASKS):
+        if not task.done():
+            task.cancel()
+    _PENDING_DELETE_TASKS.clear()
+
+
+# temp db for banned
 class temp(object):
     BANNED_USERS = []
     BANNED_CHATS = []
     ME = None
-    CURRENT=int(os.environ.get("SKIP", 2))
+    CURRENT = int(os.environ.get("SKIP", 2))
     CANCEL = False
     MELCOW = {}
     U_NAME = None
@@ -49,65 +93,88 @@ class temp(object):
     SEND_ALL_TEMP = {}
     KEYWORD = {}
 
+
 async def is_subscribed(bot, query=None, userid=None):
     invite_links = []
-    for id in AUTH_CHANNEL:
+    target_uid = int(userid) if userid is not None else (query.from_user.id if query and query.from_user else None)
+    if target_uid is None:
+        return invite_links
+    for ch_id in AUTH_CHANNEL:
+        chat = None
         try:
-            if userid == None and query != None:
-                chat = await bot.get_chat(id)
-                user = await bot.get_chat_member(id, query.from_user.id)
-            else:
-                chat = await bot.get_chat(id)
-                user = await bot.get_chat_member(AUTH_CHANNEL, int(userid))
+            chat = await bot.get_chat(ch_id)
+            user = await bot.get_chat_member(ch_id, target_uid)
         except UserNotParticipant:
-            invite_links.append(chat.invite_link)
+            if chat and getattr(chat, "invite_link", None):
+                invite_links.append(chat.invite_link)
         except Exception as e:
             logger.exception(e)
             continue
         else:
             if user.status != enums.ChatMemberStatus.BANNED:
                 continue
-
     return invite_links
+
 
 async def get_poster(query, bulk=False, id=False, file=None):
     if not id:
-        query = (query.strip()).lower()
-        title = query
-        year = re.findall(r'[1-2]\d{3}$', query, re.IGNORECASE)
+        query_norm = (query.strip()).lower()
+        title = query_norm
+        year = re.findall(r'[1-2]\d{3}$', query_norm, re.IGNORECASE)
         if year:
             year = list_to_str(year[:1])
-            title = (query.replace(year, "")).strip()
+            title = (query_norm.replace(year, "")).strip()
         elif file is not None:
-            year = re.findall(r'[1-2]\d{3}', file, re.IGNORECASE)
-            if year:
-                year = list_to_str(year[:1]) 
+            year_match = re.findall(r'[1-2]\d{3}', file, re.IGNORECASE)
+            year = list_to_str(year_match[:1]) if year_match else None
         else:
             year = None
-        movieid = imdb.search_movie(title.lower(), results=10)
+
+        cache_key = f"imdb:{'bulk' if bulk else 'poster'}:{title}:{year or ''}:{LONG_IMDB_DESCRIPTION}"
+        cached = get_cached_imdb(cache_key)
+        if not is_miss(cached):
+            return cached
+
+        movieid = await asyncio.to_thread(imdb.search_movie, title.lower(), results=10)
         if not movieid:
+            set_cached_imdb(cache_key, None)
             return None
         if year:
-            filtered=list(filter(lambda k: str(k.get('year')) == str(year), movieid))
+            filtered = list(filter(lambda k: str(k.get('year')) == str(year), movieid))
             if not filtered:
                 filtered = movieid
         else:
             filtered = movieid
-        movieid=list(filter(lambda k: k.get('kind') in ['movie', 'tv series'], filtered))
+        movieid = list(filter(lambda k: k.get('kind') in ['movie', 'tv series'], filtered))
         if not movieid:
             movieid = filtered
         if bulk:
+            set_cached_imdb(cache_key, movieid)
             return movieid
-        movieid = movieid[0].movieID
+        resolved_movie_id = movieid[0].movieID
     else:
-        movieid = query
-    movie = imdb.get_movie(movieid)
+        resolved_movie_id = query
+        cache_key = f"imdb:id:{resolved_movie_id}:{LONG_IMDB_DESCRIPTION}"
+        cached = get_cached_imdb(cache_key)
+        if not is_miss(cached):
+            return cached
+
+    id_cache_key = f"imdb:id:{resolved_movie_id}:{LONG_IMDB_DESCRIPTION}"
+    cached_by_id = get_cached_imdb(id_cache_key)
+    if not is_miss(cached_by_id):
+        if not id:
+            set_cached_imdb(cache_key, cached_by_id)
+        return cached_by_id
+
+    movie = await asyncio.to_thread(imdb.get_movie, resolved_movie_id)
+    if not movie:
+        return None
     if movie.get("original air date"):
-        date = movie["original air date"]
+        release_date = movie["original air date"]
     elif movie.get("year"):
-        date = movie.get("year")
+        release_date = movie.get("year")
     else:
-        date = "N/A"
+        release_date = "N/A"
     plot = ""
     if not LONG_IMDB_DESCRIPTION:
         plot = movie.get('plot')
@@ -118,7 +185,7 @@ async def get_poster(query, bulk=False, id=False, file=None):
     if plot and len(plot) > 800:
         plot = plot[0:800] + "..."
 
-    return {
+    poster_data = {
         'title': movie.get('title'),
         'votes': movie.get('votes'),
         "aka": list_to_str(movie.get("akas")),
@@ -133,78 +200,86 @@ async def get_poster(query, bulk=False, id=False, file=None):
         "certificates": list_to_str(movie.get("certificates")),
         "languages": list_to_str(movie.get("languages")),
         "director": list_to_str(movie.get("director")),
-        "writer":list_to_str(movie.get("writer")),
-        "producer":list_to_str(movie.get("producer")),
-        "composer":list_to_str(movie.get("composer")) ,
-        "cinematographer":list_to_str(movie.get("cinematographer")),
+        "writer": list_to_str(movie.get("writer")),
+        "producer": list_to_str(movie.get("producer")),
+        "composer": list_to_str(movie.get("composer")),
+        "cinematographer": list_to_str(movie.get("cinematographer")),
         "music_team": list_to_str(movie.get("music department")),
         "distributors": list_to_str(movie.get("distributors")),
-        'release_date': date,
+        'release_date': release_date,
         'year': movie.get('year'),
         'genres': list_to_str(movie.get("genres")),
         'poster': movie.get('full-size cover url'),
         'plot': plot,
         'rating': str(movie.get("rating")),
-        'url':f'https://www.imdb.com/title/tt{movieid}'
+        'url': f'https://www.imdb.com/title/tt{resolved_movie_id}'
     }
+    set_cached_imdb(id_cache_key, poster_data)
+    if not id:
+        set_cached_imdb(cache_key, poster_data)
+    return poster_data
+
 
 async def broadcast_messages(user_id, message):
     try:
         await message.copy(chat_id=user_id)
         return True, "Success"
     except FloodWait as e:
-        await asyncio.sleep(e.x)
-        return await broadcast_messages(user_id, message)
+        wait_s = get_floodwait_seconds(e)
+        if wait_s <= 20:
+            await asyncio.sleep(wait_s + 0.25)
+            try:
+                await message.copy(chat_id=user_id)
+                return True, "Success"
+            except Exception:
+                return False, "Error"
+        open_breaker(user_id, wait_s, "broadcast")
+        return False, "FloodWait"
     except InputUserDeactivated:
         await db.delete_user(int(user_id))
-        logging.info(f"{user_id}-Rᴇᴍᴏᴠᴇᴅ ғʀᴏᴍ Dᴀᴛᴀʙᴀsᴇ, sɪɴᴄᴇ ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛ.")
+        logger.info(f"🧹 ʀᴇᴍᴏᴠᴇᴅ ᴅᴇᴀᴄᴛɪᴠᴀᴛᴇᴅ ᴜꜱᴇʀ | uid={user_id}")
         return False, "Deleted"
     except UserIsBlocked:
-        logging.info(f"{user_id} -Bʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ.")
+        logger.info(f"⚠️ ᴜꜱᴇʀ ʙʟᴏᴄᴋᴇᴅ ʙᴏᴛ | uid={user_id}")
         return False, "Blocked"
     except PeerIdInvalid:
         await db.delete_user(int(user_id))
-        logging.info(f"{user_id} - PᴇᴇʀIᴅIɴᴠᴀʟɪᴅ")
+        logger.info(f"🧹 ʀᴇᴍᴏᴠᴇᴅ ɪɴᴠᴀʟɪᴅ ᴘᴇᴇʀ | uid={user_id}")
         return False, "Error"
-    except Exception as e:
+    except Exception:
         return False, "Error"
+
 
 async def search_gagala(text):
     usr_agent = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
         'Chrome/61.0.3163.100 Safari/537.36'
-        }
+    }
     text = text.replace(" ", '+')
     url = f'https://www.google.com/search?q={text}'
-    response = requests.get(url, headers=usr_agent)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, 'html.parser')
-    titles = soup.find_all( 'h3' )
+    session = await get_http_session()
+    timeout = aiohttp.ClientTimeout(total=10, connect=5, sock_read=8)
+    async with session.get(url, headers=usr_agent, timeout=timeout) as response:
+        response.raise_for_status()
+        html_text = await response.text()
+    soup = BeautifulSoup(html_text, 'html.parser')
+    titles = soup.find_all('h3')
     return [title.getText() for title in titles]
 
+
 async def get_settings(group_id):
-    settings = temp.SETTINGS.get(group_id)
-    if not settings:
-        settings = await db.get_settings(group_id)
-        temp.SETTINGS[group_id] = settings
-    return settings
-    
+    return await db.get_settings(group_id)
+
+
 async def save_group_settings(group_id, key, value):
-    current = await get_settings(group_id)
+    current = dict(await get_settings(group_id))
     current[key] = value
-    temp.SETTINGS[group_id] = current
     await db.update_settings(group_id, current)
-    
+
+
 def get_size(size):
     """Get size in readable format"""
-
-    units = ["Bytes", "KB", "MB", "GB", "TB", "PB", "EB"]
-    size = float(size)
-    i = 0
-    while size >= 1024.0 and i < len(units):
-        i += 1
-        size /= 1024.0
-    return "%.2f %s" % (size, units[i])
+    return format_file_size(size or 0)
 
 def split_list(l, n):
     for i in range(0, len(l), n):
@@ -653,7 +728,7 @@ async def send_all(bot, userid, files, ident):
                                                         file_size='' if size is None else size,
                                                         file_caption='' if f_caption is None else f_caption)
             except Exception as e:
-                print(e)
+                logger.warning(f"⚠️ ᴄᴀᴘᴛɪᴏɴ ꜰᴏʀᴍᴀᴛ ᴇʀʀᴏʀ | err={type(e).__name__}")
                 f_caption = f_caption
         if f_caption is None:
             f_caption = f"{title}"
@@ -737,3 +812,49 @@ async def check_verification(bot, userid):
                 return True
         else:
             return True
+
+
+from plugins.core_cache import (
+    close_http_session,
+    get_cached_admin_settings,
+    is_miss as _cache_is_miss,
+    set_cached_admin_settings,
+)
+from plugins.flood_shield import (
+    open_breaker,
+    safe_send_cached_media,
+    safe_send_message,
+)
+
+
+def get_floodwait_seconds(exc) -> int:
+    return int(getattr(exc, "value", getattr(exc, "x", 0)) or 0)
+
+
+async def get_admin_settings(force_refresh: bool = False):
+    if not force_refresh:
+        cached = get_cached_admin_settings("global")
+        if not _cache_is_miss(cached):
+            return dict(cached)
+    cfg = await db.get_admin_settings(force_refresh=force_refresh)
+    set_cached_admin_settings(cfg, "global")
+    return dict(cfg)
+
+
+async def safe_log_message(bot, text: str) -> None:
+    if not LOG_CHANNEL:
+        return
+    await safe_send_message(bot, LOG_CHANNEL, text)
+
+
+async def get_file_delivery_markup(file_id: str):
+    cfg = await get_admin_settings()
+    base = (cfg.get("base_url") or BASE_URL or "").strip().rstrip("/")
+    rows = []
+    if base and cfg.get("stream_watch", True):
+        rows.append([
+            InlineKeyboardButton("🎬 ᴡᴀᴛᴄʜ", url=f"{base}/watch/{file_id}"),
+            InlineKeyboardButton("📦 ᴅᴏᴡɴʟᴏᴀᴅ", url=f"{base}/dl/{file_id}"),
+        ])
+    rows.append([InlineKeyboardButton("📢 ᴜᴘᴅᴀᴛᴇꜱ ᴄʜᴀɴɴᴇʟ", url=CHNL_LNK)])
+    return InlineKeyboardMarkup(rows)

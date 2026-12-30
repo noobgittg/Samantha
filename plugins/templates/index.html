@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{{ bot_name }} • ꜱᴛʀᴇᴀᴍ & ᴡᴀᴛᴄʜ</title>
+  <style>
+    :root { --bg:#090d16; --card:#111827; --border:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --blue:#2563eb; --emerald:#10b981; --cyan:#06b6d4; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+    .card { width:100%; max-width:680px; background:var(--card); border:1px solid var(--border); border-radius:16px; padding:28px; box-shadow:0 20px 40px rgba(0,0,0,.45); }
+    h1 { font-size:1.5rem; margin-bottom:10px; }
+    p { color:var(--muted); line-height:1.55; margin-bottom:18px; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:18px; }
+    input { flex:1; min-width:200px; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:#0b1220; color:var(--text); outline:none; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; padding:11px 16px; border-radius:10px; font-weight:600; text-decoration:none; border:none; cursor:pointer; color:#fff; transition:opacity .15s; }
+    .btn:hover { opacity:.9; }
+    .btn-blue { background:var(--blue); }
+    .btn-emerald { background:var(--emerald); }
+    .btn-cyan { background:var(--cyan); color:#06121a; }
+    .badge { display:inline-block; padding:5px 10px; border-radius:999px; background:#0f172a; border:1px solid var(--border); font-size:.82rem; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>🚀 {{ bot_name }} • ꜰᴀꜱᴛ ᴡᴀᴛᴄʜ & ᴅᴏᴡɴʟᴏᴀᴅ</h1>
+    <p>📦 ᴘᴀꜱᴛᴇ ᴀ ꜰɪʟᴇ ɪᴅ ᴏʀ ᴏᴘᴇɴ ᴀɴʏ ᴡᴀᴛᴄʜ / ᴅᴏᴡɴʟᴏᴀᴅ ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ʙʏ ᴛʜᴇ ᴛᴇʟᴇɢʀᴀᴍ ʙᴏᴛ.</p>
+    <div class="row">
+      <input id="fid" type="text" placeholder="ᴇɴᴛᴇʀ ꜰɪʟᴇ_ɪᴅ..." autocomplete="off" />
+      <button class="btn btn-blue" onclick="goWatch()">🎬 ᴡᴀᴛᴄʜ</button>
+      <button class="btn btn-emerald" onclick="goDl()">📦 ᴅᴏᴡɴʟᴏᴀᴅ</button>
+    </div>
+    <div class="row">
+      <a class="btn btn-cyan" href="/health">✅ ꜱᴇʀᴠᴇʀ ʜᴇᴀʟᴛʜ</a>
+      <span class="badge">🔥 ʀᴀɴɢᴇ 206 ꜱᴛʀᴇᴀᴍɪɴɢ • ᴋᴏʏᴇʙ ʀᴇᴀᴅʏ</span>
+    </div>
+  </main>
+  <script>
+    function goWatch(){ const id=document.getElementById('fid').value.trim(); if(id) location.href='/watch/'+encodeURIComponent(id); }
+    function goDl(){ const id=document.getElementById('fid').value.trim(); if(id) location.href='/dl/'+encodeURIComponent(id); }
+  </script>
+</body>
+</html>

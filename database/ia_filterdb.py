@@ -1,31 +1,73 @@
-import logging
-from struct import pack
-import re
+"""Async media indexing, search, and dual-DB management using shared db_pool & core_cache."""
+
+from __future__ import annotations
+
+import asyncio
 import base64
-from pyrogram.file_id import FileId
-from pymongo.errors import DuplicateKeyError
-from umongo import Instance, Document, fields
-from motor.motor_asyncio import AsyncIOMotorClient
+import logging
+import re
+from struct import pack
+from typing import Any, List, Optional, Tuple
+
 from marshmallow.exceptions import ValidationError
-from info import *
-from utils import get_settings, save_group_settings
-from sample_info import tempDict 
+from pymongo.errors import DuplicateKeyError
+from pyrogram.file_id import FileId
+from umongo import Document, Instance, fields
+
+from database.db_pool import db_pool
+from info import COLLECTION_NAME, DATABASE_URI, SECONDDB_URI, USE_CAPTION_FILTER
+from plugins.core_cache import (
+    build_search_pattern,
+    cache_get,
+    cache_set,
+    compile_search_regex,
+    db_stats_cache,
+    get_cached_file_meta,
+    get_cached_search,
+    invalidate_file_cache,
+    is_miss,
+    set_cached_file_meta,
+    set_cached_search,
+)
+from sample_info import tempDict
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# 🗄️ Basic Variables
 saveMedia = None
-_cache = {}  # 🚀 In-memory cache for speed
+_writes_since_check = 0
+_CHECK_EVERY_N_WRITES = 50
 
-# 📦 Primary Database
-client = AsyncIOMotorClient(DATABASE_URI)
-db = client[DATABASE_NAME]
+_db_monitor_event: Optional[asyncio.Event] = None
+_db_monitor_event_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def get_db_monitor_event() -> asyncio.Event:
+    global _db_monitor_event, _db_monitor_event_loop
+    loop = asyncio.get_running_loop()
+    if _db_monitor_event is None or _db_monitor_event_loop is not loop:
+        _db_monitor_event = asyncio.Event()
+        _db_monitor_event_loop = loop
+    return _db_monitor_event
+
+
+def trigger_db_monitor() -> None:
+    try:
+        ev = get_db_monitor_event()
+        ev.set()
+    except RuntimeError:
+        pass
+
+
+# Primary Database (shared pool)
+client = db_pool.get_primary_client()
+db = db_pool.get_primary_db()
 instance = Instance.from_db(db)
+
 
 @instance.register
 class Media(Document):
-    file_id = fields.StrField(attribute='_id')
+    file_id = fields.StrField(attribute="_id")
     file_ref = fields.StrField(allow_none=True)
     file_name = fields.StrField(required=True)
     file_size = fields.IntField(required=True)
@@ -34,50 +76,103 @@ class Media(Document):
     caption = fields.StrField(allow_none=True)
 
     class Meta:
-        indexes = ('$file_name',)
+        indexes = ("$file_name",)
         collection_name = COLLECTION_NAME
 
-# 📦 Secondary Database  
-client2 = AsyncIOMotorClient(SECONDDB_URI)
-db2 = client2[DATABASE_NAME]
-instance2 = Instance.from_db(db2)
 
-@instance2.register
-class Media2(Document):
-    file_id = fields.StrField(attribute='_id')
-    file_ref = fields.StrField(allow_none=True)
-    file_name = fields.StrField(required=True)
-    file_size = fields.IntField(required=True)
-    file_type = fields.StrField(allow_none=True)
-    mime_type = fields.StrField(allow_none=True)
-    caption = fields.StrField(allow_none=True)
+# Optional Secondary Database (only initialized if SECONDDB_URI is configured)
+if db_pool.has_secondary():
+    client2 = db_pool.get_secondary_client()
+    db2 = db_pool.get_secondary_db()
+    instance2 = Instance.from_db(db2)
 
-    class Meta:
-        indexes = ('$file_name',)
-        collection_name = COLLECTION_NAME
+    @instance2.register
+    class Media2(Document):
+        file_id = fields.StrField(attribute="_id")
+        file_ref = fields.StrField(allow_none=True)
+        file_name = fields.StrField(required=True)
+        file_size = fields.IntField(required=True)
+        file_type = fields.StrField(allow_none=True)
+        mime_type = fields.StrField(allow_none=True)
+        caption = fields.StrField(allow_none=True)
 
-async def choose_mediaDB():
-    """⚡ Smart Dual-DB Load Balancer"""
-    global saveMedia
-    if tempDict.get('indexDB') == DATABASE_URI:
-        logger.info("🎯 ᴀᴄᴛɪᴠᴇ ᴅᴀᴛᴀʙᴀꜱᴇ: ᴘʀɪᴍᴀʀʏ ᴅʙ (ᴍᴇᴅɪᴀ)")
-        saveMedia = Media
+        class Meta:
+            indexes = ("$file_name",)
+            collection_name = COLLECTION_NAME
+else:
+    client2 = None
+    db2 = None
+    instance2 = None
+    Media2 = None
+
+
+def has_secondary_db() -> bool:
+    return Media2 is not None and db2 is not None and db_pool.has_secondary()
+
+
+async def _ensure_media_indexes() -> None:
+    await Media.ensure_indexes()
+    if Media2 is not None:
+        await Media2.ensure_indexes()
+
+
+def _on_pool_reconnect(secondary: bool) -> None:
+    global client, db, client2, db2
+    if secondary:
+        client2 = db_pool.get_secondary_client()
+        db2 = db_pool.get_secondary_db()
     else:
-        logger.info("🎯 ᴀᴄᴛɪᴠᴇ ᴅᴀᴛᴀʙᴀꜱᴇ: ꜱᴇᴄᴏɴᴅᴀʀʏ ᴅʙ (ᴍᴇᴅɪᴀ2)")
-        saveMedia = Media2
+        client = db_pool.get_primary_client()
+        db = db_pool.get_primary_db()
 
-async def save_file(media):
-    """💾 ꜱᴀᴠᴇ ꜰɪʟᴇ ᴛᴏ ᴅᴀᴛᴀʙᴀꜱᴇ"""
-    await auto_switch_db()
+
+db_pool.register_index_hook(_ensure_media_indexes)
+db_pool.register_reconnect_hook(_on_pool_reconnect)
+
+
+async def choose_mediaDB() -> None:
+    """Smart Dual-DB selector; always uses primary when secondary is not configured."""
+    global saveMedia
+    if not has_secondary_db() or tempDict.get("indexDB") == DATABASE_URI:
+        tempDict["indexDB"] = DATABASE_URI
+        saveMedia = Media
+        logger.info("Active DB: Primary (Media)")
+    else:
+        saveMedia = Media2
+        logger.info("Active DB: Secondary (Media2)")
+
+
+async def save_file(media) -> Tuple[bool, int]:
+    """Save file metadata to active database & invalidate search/file caches."""
+    global saveMedia, _writes_since_check
+    if saveMedia is None:
+        await choose_mediaDB()
+
+    if has_secondary_db():
+        _writes_since_check += 1
+        if _writes_since_check >= _CHECK_EVERY_N_WRITES:
+            _writes_since_check = 0
+            trigger_db_monitor()
+
     file_id, file_ref = unpack_new_file_id(media.file_id)
     file_name = re.sub(r"(_|\-|\.|\+)", " ", str(media.file_name))
-    
+
     try:
-        if await Media.count_documents({'file_id': file_id}, limit=1):
-            logger.warning(f"⚠️ {getattr(media, 'file_name', 'ɴᴏ_ꜰɪʟᴇ')} ᴀʟʀᴇᴀᴅʏ ᴇxɪꜱᴛꜱ ɪɴ ᴘʀɪᴍᴀʀʏ ᴅʙ!")
+        if has_secondary_db() and Media2 is not None:
+            c1, c2 = await asyncio.gather(
+                Media.count_documents({"file_id": file_id}, limit=1),
+                Media2.count_documents({"file_id": file_id}, limit=1),
+            )
+            exists = bool(c1 or c2)
+        else:
+            exists = bool(await Media.count_documents({"file_id": file_id}, limit=1))
+
+        if exists:
+            logger.warning(f"{getattr(media, 'file_name', 'no_file')} already exists in DB.")
             return False, 0
-            
-        file = saveMedia(
+
+        target_cls = saveMedia or Media
+        file_doc = target_cls(
             file_id=file_id,
             file_ref=file_ref,
             file_name=file_name,
@@ -87,150 +182,136 @@ async def save_file(media):
             caption=media.caption.html if media.caption else None,
         )
     except ValidationError:
-        logger.exception('❌ ᴇʀʀᴏʀ ꜱᴀᴠɪɴɢ ꜰɪʟᴇ ᴛᴏ ᴅᴀᴛᴀʙᴀꜱᴇ')
+        logger.exception("Validation error saving file to database")
         return False, 2
-    else:
-        try:
-            await file.commit()
-            # 🚀 Clear cache for this query pattern
-            _cache.clear()
-            logger.info(f"✅ {getattr(media, 'file_name', 'ɴᴏ_ꜰɪʟᴇ')} ꜱᴀᴠᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ")
-            return True, 1
-        except DuplicateKeyError:  
-            logger.warning(f"⚠️ {getattr(media, 'file_name', 'ɴᴏ_ꜰɪʟᴇ')} ᴀʟʀᴇᴀᴅʏ ᴇxɪꜱᴛꜱ")
-            return False, 0
 
-async def get_search_results(query, file_type=None, max_results=10, offset=0, filter=False):
-    # 🔍 ᴄᴀᴄʜᴇ ᴋᴇʏ ɢᴇɴᴇʀᴀᴛɪᴏɴ
-    cache_key = f"{query}:{file_type}:{max_results}:{offset}"
-    if cache_key in _cache:
-        logger.info(f"⚡ ᴄᴀᴄʜᴇ ʜɪᴛ ꜰᴏʀ: {query}")
-        return _cache[cache_key]
-    
-    query = query.strip()
-    
-    # 📝 ʀᴇɢᴇx ᴘᴀᴛᴛᴇʀɴ
-    if not query:
-        raw_pattern = '.'
-    elif ' ' not in query:
-        raw_pattern = r'(\b|[\.\+\-_])' + re.escape(query) + r'(\b|[\.\+\-_])'
-    else:
-        raw_pattern = re.escape(query).replace(r'\ ', r'.*[\s\.\+\-_()]')
-    
     try:
-        regex = re.compile(raw_pattern, flags=re.IGNORECASE)
-    except:
-        return []
+        await file_doc.commit()
+        invalidate_file_cache(file_id)
+        logger.info(f"Saved {getattr(media, 'file_name', 'no_file')} successfully")
+        return True, 1
+    except DuplicateKeyError:
+        logger.warning(f"{getattr(media, 'file_name', 'no_file')} already exists")
+        return False, 0
 
-    # 🎯 ꜰɪʟᴛᴇʀ ᴄᴏɴꜱᴛʀᴜᴄᴛɪᴏɴ
+
+async def get_search_results(
+    query: str,
+    file_type: Optional[str] = None,
+    max_results: int = 10,
+    offset: int = 0,
+    filter: bool = False,
+):
+    cache_key = f"{query}:{file_type}:{max_results}:{offset}"
+    cached = get_cached_search(cache_key)
+    if not is_miss(cached):
+        return cached
+
+    raw_pattern = build_search_pattern(query)
+    regex = compile_search_regex(raw_pattern)
+    if regex is None:
+        return [], "", 0
+
     if USE_CAPTION_FILTER:
-        filter_query = {'$or': [{'file_name': regex}, {'caption': regex}]}
+        filter_query: dict = {"$or": [{"file_name": regex}, {"caption": regex}]}
     else:
-        filter_query = {'file_name': regex}
+        filter_query = {"file_name": regex}
 
     if file_type:
-        filter_query['file_type'] = file_type
+        filter_query["file_type"] = file_type
 
-    # 📊 ᴄᴏᴜɴᴛ ᴛᴏᴛᴀʟ ʀᴇꜱᴜʟᴛꜱ (ᴘᴀʀᴀʟʟᴇʟ)
-    count1 = await Media.count_documents(filter_query)
-    count2 = await Media2.count_documents(filter_query)
-    total_results = count1 + count2
-    
-    # 🔧 ᴇɴꜱᴜʀᴇ ᴇᴠᴇɴ ᴍᴀx_ʀᴇꜱᴜʟᴛꜱ
     if max_results % 2 != 0:
-        logger.info(f"📊 ᴀᴅᴊᴜꜱᴛɪɴɢ ᴍᴀx_ʀᴇꜱᴜʟᴛꜱ ꜰʀᴏᴍ {max_results} ᴛᴏ {max_results+1}")
         max_results += 1
 
-    # 🚀 ᴘᴀʀᴀʟʟᴇʟ ᴅᴀᴛᴀʙᴀꜱᴇ Qᴜᴇʀɪᴇꜱ
-    cursor = Media.find(filter_query).sort('$natural', -1)
-    cursor2 = Media2.find(filter_query).sort('$natural', -1)
-    
-    cursor2.skip(offset).limit(max_results)
-    fileList2 = await cursor2.to_list(length=max_results)
-    
-    # 📦 ᴍᴇʀɢᴇ ʀᴇꜱᴜʟᴛꜱ
-    if len(fileList2) < max_results:
-        next_offset = offset + len(fileList2)
-        remaining = max_results - len(fileList2)
-        cursorSkipper = max(0, next_offset - count2)
-        cursor.skip(cursorSkipper).limit(remaining)
-        fileList1 = await cursor.to_list(length=remaining)
-        files = fileList2 + fileList1
-        next_offset = next_offset + len(fileList1)
+    if has_secondary_db() and Media2 is not None:
+        count1, count2 = await asyncio.gather(
+            Media.count_documents(filter_query),
+            Media2.count_documents(filter_query),
+        )
+        total_results = count1 + count2
+        fileList2 = await (
+            Media2.find(filter_query)
+            .sort("$natural", -1)
+            .skip(offset)
+            .limit(max_results)
+            .to_list(length=max_results)
+        )
+        if len(fileList2) < max_results:
+            next_offset = offset + len(fileList2)
+            remaining = max_results - len(fileList2)
+            cursor_skip = max(0, next_offset - count2)
+            fileList1 = await (
+                Media.find(filter_query)
+                .sort("$natural", -1)
+                .skip(cursor_skip)
+                .limit(remaining)
+                .to_list(length=remaining)
+            )
+            files = fileList2 + fileList1
+            next_offset = next_offset + len(fileList1)
+        else:
+            files = fileList2
+            next_offset = offset + max_results
     else:
-        files = fileList2
-        next_offset = offset + max_results
-    
+        total_results, files = await asyncio.gather(
+            Media.count_documents(filter_query),
+            Media.find(filter_query)
+            .sort("$natural", -1)
+            .skip(offset)
+            .limit(max_results)
+            .to_list(length=max_results),
+        )
+        next_offset = offset + len(files)
+
     if next_offset >= total_results:
-        next_offset = ''
-    
+        next_offset = ""
+
     result = (files, next_offset, total_results)
-    
-    # 💾 ᴄᴀᴄʜᴇ ᴛʜᴇ ʀᴇꜱᴜʟᴛ
-    _cache[cache_key] = result
-    logger.info(f"✅ ꜰᴏᴜɴᴅ {len(files)} ʀᴇꜱᴜʟᴛꜱ ꜰᴏʀ: {query}")
-    
+    set_cached_search(cache_key, result)
     return result
 
-async def get_bad_files(query, file_type=None, filter=False):
-    """⚠️ ɢᴇᴛ ᴀʟʟ ᴍᴀᴛᴄʜɪɴɢ ꜰɪʟᴇꜱ"""
-    query = query.strip()
-    
-    if not query:
-        raw_pattern = '.'
-    elif ' ' not in query:
-        raw_pattern = r'(\b|[\.\+\-_])' + re.escape(query) + r'(\b|[\.\+\-_])'
-    else:
-        raw_pattern = re.escape(query).replace(r'\ ', r'.*[\s\.\+\-_()]')
-    
-    try:
-        regex = re.compile(raw_pattern, flags=re.IGNORECASE)
-    except:
+
+async def get_bad_files(query: str, file_type: Optional[str] = None, filter: bool = False):
+    raw_pattern = build_search_pattern(query)
+    regex = compile_search_regex(raw_pattern)
+    if regex is None:
         return [], 0
 
     if USE_CAPTION_FILTER:
-        filter_query = {'$or': [{'file_name': regex}, {'caption': regex}]}
+        filter_query: dict = {"$or": [{"file_name": regex}, {"caption": regex}]}
     else:
-        filter_query = {'file_name': regex}
+        filter_query = {"file_name": regex}
 
     if file_type:
-        filter_query['file_type'] = file_type
+        filter_query["file_type"] = file_type
 
-    # 🚀 ᴘᴀʀᴀʟʟᴇʟ Qᴜᴇʀɪᴇꜱ
-    count1 = await Media.count_documents(filter_query)
-    count2 = await Media2.count_documents(filter_query)
+    if has_secondary_db() and Media2 is not None:
+        files2, files1 = await asyncio.gather(
+            Media2.find(filter_query).sort("$natural", -1).to_list(length=None),
+            Media.find(filter_query).sort("$natural", -1).to_list(length=None),
+        )
+        files = files2 + files1
+    else:
+        files = await Media.find(filter_query).sort("$natural", -1).to_list(length=None)
 
-    cursor = Media.find(filter_query).sort('$natural', -1)
-    cursor2 = Media2.find(filter_query).sort('$natural', -1)
-    
-    files2 = await cursor2.to_list(length=count2)
-    files1 = await cursor.to_list(length=count1)
-    
-    files = files2 + files1
-    
-    logger.info(f"📊 ᴛᴏᴛᴀʟ ʙᴀᴅ ꜰɪʟᴇꜱ ꜰᴏᴜɴᴅ: {len(files)}")
     return files, len(files)
 
-async def get_file_details(query):
-    """📄 ɢᴇᴛ ꜰɪʟᴇ ᴅᴇᴛᴀɪʟꜱ ʙʏ ɪᴅ"""
-    filter_query = {'file_id': query}
-    
-    # 🔍 ꜰɪʀꜱᴛ ᴄʜᴇᴄᴋ ᴄᴀᴄʜᴇ
-    if query in _cache:
-        return _cache[query]
-    
-    cursor = Media.find(filter_query)
-    filedetails = await cursor.to_list(length=1)
-    
-    if not filedetails:
-        cursor2 = Media2.find(filter_query)
-        filedetails = await cursor2.to_list(length=1)
-    
-    # 💾 ᴄᴀᴄʜᴇ ʀᴇꜱᴜʟᴛ
+
+async def get_file_details(query: str):
+    cached = get_cached_file_meta(query)
+    if not is_miss(cached):
+        return cached
+
+    filter_query = {"file_id": query}
+    filedetails = await Media.find(filter_query).to_list(length=1)
+    if not filedetails and has_secondary_db() and Media2 is not None:
+        filedetails = await Media2.find(filter_query).to_list(length=1)
+
     if filedetails:
-        _cache[query] = filedetails
-    
+        set_cached_file_meta(query, filedetails)
+
     return filedetails
+
 
 def encode_file_id(s: bytes) -> str:
     r = b""
@@ -247,11 +328,12 @@ def encode_file_id(s: bytes) -> str:
 
     return base64.urlsafe_b64encode(r).decode().rstrip("=")
 
+
 def encode_file_ref(file_ref: bytes) -> str:
     return base64.urlsafe_b64encode(file_ref).decode().rstrip("=")
 
+
 def unpack_new_file_id(new_file_id):
-    """📦 ᴜɴᴘᴀᴄᴋ ꜰɪʟᴇ ɪᴅ"""
     decoded = FileId.decode(new_file_id)
     file_id = encode_file_id(
         pack(
@@ -259,77 +341,97 @@ def unpack_new_file_id(new_file_id):
             int(decoded.file_type),
             decoded.dc_id,
             decoded.media_id,
-            decoded.access_hash
+            decoded.access_hash,
         )
     )
     file_ref = encode_file_ref(decoded.file_reference)
     return file_id, file_ref
 
 
-# 📊 DB Space Configuration
 DB_LIMIT_MB = 512
 SWITCH_THRESHOLD_MB = 200
-RETURN_THRESHOLD_MB = 250  # switch back to primary if space recovers
+RETURN_THRESHOLD_MB = 250
 
-async def get_db_free_space():
+
+async def get_db_free_space(force: bool = False) -> float:
+    if not force:
+        cached = cache_get(db_stats_cache, "free_mb", "db_stats")
+        if not is_miss(cached):
+            return cached
     try:
-        stats = await db.command("dbStats")
+        primary = db_pool.get_primary_db()
+        stats = await primary.command("dbStats")
         used_mb = (stats["dataSize"] + stats["indexSize"]) / (1024 * 1024)
         free_mb = round(DB_LIMIT_MB - used_mb, 2)
+        cache_set(db_stats_cache, "free_mb", free_mb)
         return free_mb
     except Exception as e:
-        logger.error(f"❌ ꜰᴀɪʟᴇᴅ ᴛᴏ ᴄʜᴇᴄᴋ ᴅʙ ꜱᴘᴀᴄᴇ: {e}")
+        logger.error(f"Failed to check DB space: {e}")
         return 0
 
 
-async def auto_switch_db():
+async def auto_switch_db(force: bool = False) -> float:
     global saveMedia
-
     try:
-        free_mb = await get_db_free_space()
+        free_mb = await get_db_free_space(force=force)
 
-        current_db = (
-            "ᴘʀɪᴍᴀʀʏ"
-            if tempDict.get("indexDB") == DATABASE_URI
-            else "ꜱᴇᴄᴏɴᴅᴀʀʏ"
-        )
-
-        if (
-            free_mb <= SWITCH_THRESHOLD_MB
-            and tempDict.get("indexDB") == DATABASE_URI
-        ):
-
-            tempDict["indexDB"] = SECONDDB_URI
-            saveMedia = Media2
-
-            logger.warning(
-                f"🔄 ᴅʙ ꜱᴡɪᴛᴄʜᴇᴅ ➜ ꜱᴇᴄᴏɴᴅᴀʀʏ\n"
-                f"📦 ꜰʀᴇᴇ ꜱᴘᴀᴄᴇ: {free_mb} ᴍʙ\n"
-                f"⚠️ ᴘʀɪᴍᴀʀʏ ᴅʙ ɴᴇᴀʀʟʏ ꜰᴜʟʟ"
-            )
-
-        elif (
-            free_mb >= RETURN_THRESHOLD_MB
-            and tempDict.get("indexDB") == SECONDDB_URI
-        ):
-
+        if not has_secondary_db() or Media2 is None:
             tempDict["indexDB"] = DATABASE_URI
             saveMedia = Media
+            return free_mb
 
-            logger.info(
-                f"✅ ᴅʙ ꜱᴡɪᴛᴄʜᴇᴅ ➜ ᴘʀɪᴍᴀʀʏ\n"
-                f"📦 ꜰʀᴇᴇ ꜱᴘᴀᴄᴇ: {free_mb} ᴍʙ\n"
-                f"🚀 ᴘʀɪᴍᴀʀʏ ᴅʙ ʀᴇꜱᴛᴏʀᴇᴅ"
-            )
+        if free_mb <= SWITCH_THRESHOLD_MB and tempDict.get("indexDB") == DATABASE_URI:
+            tempDict["indexDB"] = SECONDDB_URI
+            saveMedia = Media2
+            logger.warning(f"DB switched -> Secondary (free space: {free_mb} MB)")
+        elif free_mb >= RETURN_THRESHOLD_MB and tempDict.get("indexDB") == SECONDDB_URI:
+            tempDict["indexDB"] = DATABASE_URI
+            saveMedia = Media
+            logger.info(f"DB switched -> Primary (free space: {free_mb} MB)")
+        elif saveMedia is None:
+            saveMedia = Media if tempDict.get("indexDB") == DATABASE_URI else Media2
 
         return free_mb
-
     except Exception as e:
-        logger.error(f"❌ ᴅʙ ꜱᴡɪᴛᴄʜ ᴇʀʀᴏʀ: {e}")
+        logger.error(f"DB switch error: {e}")
         return 0
 
-# 🧹 ᴄᴀᴄʜᴇ ᴄʟᴇᴀɴᴇʀ ᴜᴛɪʟɪᴛʏ now use less
-async def clear_cache():
-    """🗑️ ᴄʟᴇᴀʀ ᴄᴀᴄʜᴇ"""
-    _cache.clear()
-    logger.info("🧹 ᴄᴀᴄʜᴇ ᴄʟᴇᴀʀᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ")
+
+async def get_media_stats() -> dict:
+    """Concurrently fetch file counts and DB sizes across primary and optional secondary DB."""
+    primary = db_pool.get_primary_db()
+    if has_secondary_db() and Media2 is not None:
+        sec = db_pool.get_secondary_db()
+        filesp, totalsec, stats1, stats2 = await asyncio.gather(
+            Media.count_documents({}),
+            Media2.count_documents({}),
+            primary.command("dbStats"),
+            sec.command("dbStats"),
+        )
+        used2 = (stats2["dataSize"] + stats2["indexSize"]) / (1024 * 1024)
+        free2 = 512 - used2
+    else:
+        filesp, stats1 = await asyncio.gather(
+            Media.count_documents({}),
+            primary.command("dbStats"),
+        )
+        totalsec = 0
+        used2 = 0.0
+        free2 = 0.0
+
+    used1 = (stats1["dataSize"] + stats1["indexSize"]) / (1024 * 1024)
+    free1 = 512 - used1
+    return {
+        "primary_files": int(filesp),
+        "secondary_files": int(totalsec),
+        "total_files": int(filesp) + int(totalsec),
+        "primary_used_mb": round(used1, 2),
+        "primary_free_mb": round(free1, 2),
+        "secondary_used_mb": round(used2, 2),
+        "secondary_free_mb": round(free2, 2),
+    }
+
+
+async def clear_cache() -> None:
+    invalidate_file_cache()
+    logger.info("Media & search cache cleared")

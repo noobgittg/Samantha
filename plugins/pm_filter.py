@@ -46,6 +46,13 @@ def set_cached_search(key: str, data):
 
 @Client.on_message(filters.text & filters.incoming)
 async def give_filter(client, message):
+    if message.chat.type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
+        manual = await manual_filters(client, message)
+        if manual is not False:
+            return
+    gmanual = await global_filters(client, message)
+    if gmanual is not False:
+        return
     await auto_ffilter(client, message)
 
 @Client.on_callback_query(filters.regex(r"^next"))
@@ -132,7 +139,7 @@ async def language_check(bot, query):
         return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     if language != "home":
         movie = f"{movie} {language}"
-    files, offset, total_results = await get_search_results(query.message.chat.id, movie, offset=0, filter=True)
+    files, offset, total_results = await get_search_results(movie, offset=0, filter=True)
     if files:
         settings = await get_settings(query.message.chat.id)
         temp.SEND_ALL_TEMP[query.from_user.id] = files
@@ -203,8 +210,16 @@ async def select_language(bot, query):
 
 @Client.on_callback_query(filters.regex(r"^spol"))
 async def advantage_spoll_choker(bot, query):
-    _, id, user = query.data.split('#')
-    if int(user) != 0 and query.from_user.id != int(user):
+    parts = query.data.split('#')
+    if len(parts) < 3:
+        return await query.answer()
+    _, id, user = parts[0], parts[1], parts[2]
+    if user == "close_spellcheck":
+        if str(id).lstrip("-").isdigit() and int(id) not in (0, query.from_user.id):
+            return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        await query.message.delete()
+        return await query.answer()
+    if str(user).lstrip("-").isdigit() and int(user) != 0 and query.from_user.id != int(user) and str(id) != str(query.from_user.id):
         return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     movies = await get_poster(id, id=True)
     movie = movies.get('title')
@@ -259,7 +274,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         else:
             return await query.answer(MSG_ALRT)
 
-        st = await client.get_chat_member(grp_id, userid)
+        st = await client.get_chat_member(int(grp_id), userid)
         if (st.status == enums.ChatMemberStatus.OWNER) or (str(userid) in ADMINS):
             await del_all(query.message, grp_id, title)
         else:
@@ -272,7 +287,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.delete()
         elif chat_type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
             grp_id = query.message.chat.id
-            st = await client.get_chat_member(grp_id, userid)
+            st = await client.get_chat_member(int(grp_id), userid)
             if (st.status == enums.ChatMemberStatus.OWNER) or (str(userid) in ADMINS):
                 await query.message.delete()
                 try:
@@ -424,7 +439,14 @@ async def cb_handler(client: Client, query: CallbackQuery):
                         await client.send_message(chat_id=query.from_user.id, text="<b>Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ!\nKɪɴᴅʟʏ ᴠᴇʀɪғʏ ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ Sᴏ ᴛʜᴀᴛ ʏᴏᴜ ᴄᴀɴ ɢᴇᴛ ᴀᴄᴄᴇss ᴛᴏ ᴜɴʟɪᴍɪᴛᴇᴅ ᴍᴏᴠɪᴇs ᴜɴᴛɪʟ 12 ʜᴏᴜʀs ғʀᴏᴍ ɴᴏᴡ !</b>", protect_content=True if ident == 'checksubp' else False, disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML, reply_markup=InlineKeyboardMarkup(btn))
                         return await query.answer("Hᴇʏ, Yᴏᴜ ʜᴀᴠᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴅᴀʏ. Yᴏᴜ ʜᴀᴠᴇ ᴛᴏ ᴠᴇʀɪғʏ ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ. Cʜᴇᴄᴋ ᴍʏ PM ᴛᴏ ᴠᴇʀɪғʏ ᴀɴᴅ ɢᴇᴛ ғɪʟᴇs !", show_alert=True)
                     else:
-                        await client.send_cached_media(chat_id=query.from_user.id, file_id=file_id, caption=f_caption, protect_content=True if ident == "filep" else False, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Uᴘᴅᴀᴛᴇs Cʜᴀɴɴᴇʟ', url=CHNL_LNK)]]))
+                        from utils import get_admin_settings
+                        _cfg = await get_admin_settings()
+                        _base = (_cfg.get("base_url") or BASE_URL or "").strip().rstrip("/")
+                        _rows = []
+                        if _base and _cfg.get("stream_watch", True):
+                            _rows.append([InlineKeyboardButton('🎬 ᴡᴀᴛᴄʜ', url=f"{_base}/watch/{file_id}"), InlineKeyboardButton('📦 ᴅᴏᴡɴʟᴏᴀᴅ', url=f"{_base}/dl/{file_id}")])
+                        _rows.append([InlineKeyboardButton('Uᴘᴅᴀᴛᴇs Cʜᴀɴɴᴇʟ', url=CHNL_LNK)])
+                        await client.send_cached_media(chat_id=query.from_user.id, file_id=file_id, caption=f_caption, protect_content=True if ident == "filep" else False, reply_markup=InlineKeyboardMarkup(_rows))
                         return await query.answer('Cʜᴇᴄᴋ PM, I ʜᴀᴠᴇ sᴇɴᴛ ғɪʟᴇs ɪɴ PM', show_alert=True)
                 else:
                     return await query.answer(f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
@@ -592,7 +614,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit_text(text=script.ADMIN_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
     elif query.data == "stats":
         buttons = [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto(random.choice(PICS)))
+        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(buttons)
         totalp = await Media.count_documents()
         totalsec = await Media2.count_documents()
@@ -608,7 +630,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data == "rfrsh":
         await query.answer("Fetching MongoDb DataBase")
         buttons = [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto(random.choice(PICS)))
+        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(buttons)
         totalp = await Media.count_documents()
         totalsec = await Media2.count_documents()
@@ -642,7 +664,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit_text(f"<b>Fᴇᴛᴄʜɪɴɢ Fɪʟᴇs ғᴏʀ ʏᴏᴜʀ ᴏ̨ᴜᴇʀʏ {keyword} ᴏɴ DB... Pʟᴇᴀsᴇ ᴡᴀɪᴛ...</b>")
         files, total = await get_bad_files(keyword)
         await query.message.edit_text(f"<b>Fᴏᴜɴᴅ {total} Fɪʟᴇs ғᴏʀ ʏᴏᴜʀ ᴏ̨ᴜᴇʀʏ {keyword} !\n\nFɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ ᴘʀᴏᴄᴇss ᴡɪʟʟ sᴛᴀʀᴛ ɪɴ 5 sᴇᴄᴏɴᴅs!</b>")
-        await asyncio.sleep(5)  # kept only this sleep as it's intentional for user awareness
+        
         deleted = 0
         async with lock:
             try:
@@ -666,8 +688,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
         userid = query.from_user.id if query.from_user else None
-        st = await client.get_chat_member(grp_id, userid)
-        if (st.status != enums.ChatMemberStatus.ADMINISTRATOR and st.status != enums.ChatMemberStatus.OWNER and str(userid) not in ADMINS):
+        st = await client.get_chat_member(int(grp_id), userid)
+        if (st.status != enums.ChatMemberStatus.ADMINISTRATOR and st.status != enums.ChatMemberStatus.OWNER and userid not in ADMINS):
             await query.answer("Yᴏᴜ Dᴏɴ'ᴛ Hᴀᴠᴇ Tʜᴇ Rɪɢʜᴛs Tᴏ Dᴏ Tʜɪs !", show_alert=True)
             return
         title = query.message.chat.title
@@ -692,8 +714,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("opnsetpm"):
         ident, grp_id = query.data.split("#")
         userid = query.from_user.id if query.from_user else None
-        st = await client.get_chat_member(grp_id, userid)
-        if (st.status != enums.ChatMemberStatus.ADMINISTRATOR and st.status != enums.ChatMemberStatus.OWNER and str(userid) not in ADMINS):
+        st = await client.get_chat_member(int(grp_id), userid)
+        if (st.status != enums.ChatMemberStatus.ADMINISTRATOR and st.status != enums.ChatMemberStatus.OWNER and userid not in ADMINS):
             await query.answer("Yᴏᴜ Dᴏɴ'ᴛ Hᴀᴠᴇ Tʜᴇ Rɪɢʜᴛs Tᴏ Dᴏ Tʜɪs !", show_alert=True)
             return
         title = query.message.chat.title
@@ -824,7 +846,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.answer(text=script.TAM_SPELL, show_alert="true")
     elif query.data == "owner_info":
         btn = [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="t.me/creatorbeatz")]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto(random.choice(PICS)))
+        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(btn)
         await query.message.edit_text(text=(script.OWNER_INFO), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
     elif query.data.startswith("setgs"):
@@ -832,14 +854,15 @@ async def cb_handler(client: Client, query: CallbackQuery):
         grpid = await active_connection(str(query.from_user.id))
         if set_type == 'is_shortlink' and query.from_user.id not in ADMINS:
             return await query.answer(text=f"Hᴇʏ {query.from_user.first_name}, Yᴏᴜ ᴄᴀɴ'ᴛ ᴄʜᴀɴɢᴇ sʜᴏʀᴛʟɪɴᴋ sᴇᴛᴛɪɴɢs ғᴏʀ ʏᴏᴜʀ ɢʀᴏᴜᴘ !\n\nIᴛ's ᴀɴ ᴀᴅᴍɪɴ ᴏɴʟʏ sᴇᴛᴛɪɴɢ !", show_alert=True)
+        target_gid = int(grp_id) if str(grp_id).lstrip('-').isdigit() else grpid
         if str(grp_id) != str(grpid) and query.from_user.id not in ADMINS:
             await query.message.edit("Yᴏᴜʀ Aᴄᴛɪᴠᴇ Cᴏɴɴᴇᴄᴛɪᴏɴ Hᴀs Bᴇᴇɴ Cʜᴀɴɢᴇᴅ. Gᴏ Tᴏ /connections ᴀɴᴅ ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ᴀᴄᴛɪᴠᴇ ᴄᴏɴɴᴇᴄᴛɪᴏɴ.")
             return await query.answer(MSG_ALRT)
         if status == "True":
-            await save_group_settings(grpid, set_type, False)
+            await save_group_settings(target_gid, set_type, False)
         else:
-            await save_group_settings(grpid, set_type, True)
-        settings = await get_settings(grpid)
+            await save_group_settings(target_gid, set_type, True)
+        settings = await get_settings(target_gid)
         if settings is not None:
             buttons = [
                 [InlineKeyboardButton('Fɪʟᴛᴇʀ Bᴜᴛᴛᴏɴ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}'), InlineKeyboardButton('Sɪɴɢʟᴇ' if settings["button"] else 'Dᴏᴜʙʟᴇ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}')],
@@ -954,8 +977,7 @@ async def advantage_spell_chok(client, message):
     try:
         movies = await get_poster(search, bulk=True)
     except:
-        k = await message.reply(script.I_CUDNT.format(message.from_user.mention))
-        await k.delete()
+        await message.reply(script.I_CUDNT.format(message.from_user.mention))
         try:
             await message.delete()
         except:
@@ -964,8 +986,7 @@ async def advantage_spell_chok(client, message):
     if not movies:
         google = search.replace(" ", "+")
         button = [[InlineKeyboardButton("🔍 ᴄʜᴇᴄᴋ sᴘᴇʟʟɪɴɢ ᴏɴ ɢᴏᴏɢʟᴇ 🔍", url=f"https://www.google.com/search?q={google}")]]
-        k = await message.reply_text(text=script.I_CUDNT.format(search), reply_markup=InlineKeyboardMarkup(button))
-        await k.delete()
+        await message.reply_text(text=script.I_CUDNT.format(search), reply_markup=InlineKeyboardMarkup(button))
         try:
             await message.delete()
         except:
@@ -974,8 +995,7 @@ async def advantage_spell_chok(client, message):
     user = message.from_user.id if message.from_user else 0
     buttons = [[InlineKeyboardButton(text=movie.get('title'), callback_data=f"spol#{movie.movieID}#{user}")] for movie in movies]
     buttons.append([InlineKeyboardButton(text="🚫 ᴄʟᴏsᴇ 🚫", callback_data='close_data')])
-    d = await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons), reply_to_message_id=message.id)
-    await d.delete()
+    await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons), reply_to_message_id=message.id)
     try:
         await message.delete()
     except:
@@ -1000,9 +1020,8 @@ async def advantage_spel(client, msg):
             button = [[InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}")]]
             if NO_RESULTS_MSG:
                 await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-            k = await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
+            await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
             await fast_msg.delete()
-            await k.delete()
             return
 
         if not movies:
@@ -1010,16 +1029,11 @@ async def advantage_spel(client, msg):
             button = [[InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}")]]
             if NO_RESULTS_MSG:
                 await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-            k = await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
+            await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
             await fast_msg.delete()
-            await k.delete()
             return
 
-        movielist = [movie.get('title') for movie in movies]
-        movielist += [f"{movie.get('title')} {movie.get('year')}" for movie in movies]
-        SPELL_CHECK[mv_id] = movielist
-
-        btn = [[InlineKeyboardButton(text=movie_name.strip(), callback_data=f"spol#{reqstr1}#{k}")] for k, movie_name in enumerate(movielist)]
+        btn = [[InlineKeyboardButton(text=f"{m.get('title')} ({m.get('year')})" if m.get('year') else str(m.get('title')), callback_data=f"spol#{m.movieID}#{reqstr1}")] for m in movies[:8]]
         btn.append([InlineKeyboardButton("❌ Close", callback_data=f'spol#{reqstr1}#close_spellcheck')])
 
         await msg.reply_photo(photo=SPELL_IMG, caption=script.CUDNT_FND.format(mv_rqst), reply_markup=InlineKeyboardMarkup(btn))
@@ -1045,12 +1059,12 @@ async def manual_filters(client, message, text=False):
                         if btn == "[]":
                             return await client.send_message(group_id, reply_text, disable_web_page_preview=True, protect_content=True if settings["file_secure"] else False, reply_to_message_id=reply_id)
                         else:
-                            button = eval(btn)
+                            button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                             return await client.send_message(group_id, reply_text, disable_web_page_preview=True, reply_markup=InlineKeyboardMarkup(button), protect_content=True if settings["file_secure"] else False, reply_to_message_id=reply_id)
                     elif btn == "[]":
                         return await client.send_cached_media(group_id, fileid, caption=reply_text or "", protect_content=True if settings["file_secure"] else False, reply_to_message_id=reply_id)
                     else:
-                        button = eval(btn)
+                        button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                         return await message.reply_cached_media(fileid, caption=reply_text or "", reply_markup=InlineKeyboardMarkup(button), reply_to_message_id=reply_id)
                 except Exception as e:
                     logger.exception(e)
@@ -1076,12 +1090,12 @@ async def global_filters(client, message, text=False):
                         if btn == "[]":
                             return await client.send_message(group_id, reply_text, disable_web_page_preview=True, reply_to_message_id=reply_id)
                         else:
-                            button = eval(btn)
+                            button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                             return await client.send_message(group_id, reply_text, disable_web_page_preview=True, reply_markup=InlineKeyboardMarkup(button), reply_to_message_id=reply_id)
                     elif btn == "[]":
                         return await client.send_cached_media(group_id, fileid, caption=reply_text or "", reply_to_message_id=reply_id)
                     else:
-                        button = eval(btn)
+                        button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                         return await message.reply_cached_media(fileid, caption=reply_text or "", reply_markup=InlineKeyboardMarkup(button), reply_to_message_id=reply_id)
                 except Exception as e:
                     logger.exception(e)

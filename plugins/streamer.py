@@ -27,10 +27,10 @@ mimetypes.add_type("audio/flac", ".flac")
 mimetypes.add_type("audio/aac", ".aac")
 
 TG_CHUNK_SIZE = 1024 * 1024
-HTTP_WRITE_CHUNK_SIZE = 512 * 1024
+HTTP_WRITE_CHUNK_SIZE = 1024 * 1024
 CHUNK_READ_TIMEOUT = float(os.environ.get("STREAM_CHUNK_TIMEOUT", "25.0"))
 CHUNK_WRITE_TIMEOUT = float(os.environ.get("STREAM_WRITE_TIMEOUT", "30.0"))
-MAX_CONCURRENT_STREAMS = max(1, int(os.environ.get("MAX_CONCURRENT_STREAMS", "16")))
+MAX_CONCURRENT_STREAMS = max(1, int(os.environ.get("MAX_CONCURRENT_STREAMS", "32")))
 SEMAPHORE_WAIT_TIMEOUT = 3.0
 
 _FILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,256}$")

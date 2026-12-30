@@ -11,8 +11,10 @@ try:
 except RuntimeError:
     asyncio.set_event_loop(asyncio.new_event_loop())
 
+import os
+import sys
 import pytz
-from aiohttp import web as webserver
+from aiohttp import ClientSession, ClientTimeout, web as webserver
 
 from plugins.core_style import setup_logging
 
@@ -32,6 +34,7 @@ from database.users_chats_db import db
 from info import (
     API_HASH,
     API_ID,
+    BASE_URL,
     BOT_TOKEN,
     DATABASE_URI,
     LOG_CHANNEL,
@@ -48,6 +51,33 @@ from sample_info import tempDict
 from utils import cancel_pending_deletes, get_admin_settings, temp
 
 logger = logging.getLogger(__name__)
+KEEP_ALIVE_URL = (os.environ.get("KEEP_ALIVE_URL") or BASE_URL or "https://handicapped-audra-filterbotkn-27aa5fb6.koyeb.app/").strip()
+RESTART_INTERVAL_SEC = 4 * 24 * 3600
+
+
+async def keep_alive_loop() -> None:
+    timeout = ClientTimeout(total=3.5)
+    async with ClientSession(timeout=timeout) as session:
+        while True:
+            try:
+                async with session.get(KEEP_ALIVE_URL) as resp:
+                    if resp.status >= 500:
+                        logger.warning(f"⚠️ ᴋᴇᴇᴘ-ᴀʟɪᴠᴇ ᴡᴀʀɴ | ꜱᴛᴀᴛᴜꜱ={resp.status}")
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(4)
+
+
+async def auto_restart_loop(bot: "Bot") -> None:
+    try:
+        await asyncio.sleep(RESTART_INTERVAL_SEC)
+        logger.info("🔄 ꜱᴄʜᴇᴅᴜʟᴇᴅ 4-ᴅᴀʏ ʀᴇꜱᴛᴀʀᴛ ᴛʀɪɢɢᴇʀᴇᴅ")
+        await bot.stop()
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    except asyncio.CancelledError:
+        pass
 
 
 async def db_monitor() -> None:
@@ -116,6 +146,8 @@ class Bot(Client):
             await safe_send_message(self, owner_uid, "✅ ʙᴏᴛ ʀᴇꜱᴛᴀʀᴛᴇᴅ & ʀᴇᴀᴅʏ.")
 
         self._bg_tasks.append(asyncio.create_task(db_monitor()))
+        self._bg_tasks.append(asyncio.create_task(keep_alive_loop()))
+        self._bg_tasks.append(asyncio.create_task(auto_restart_loop(self)))
         self._web_runner = webserver.AppRunner(await bot_run(self))
         await self._web_runner.setup()
         web_port = int(PORT or 8080)

@@ -1,7 +1,4 @@
-"""Async media indexing, search, and dual-DB management using shared db_pool & core_cache."""
-
 from __future__ import annotations
-
 import asyncio
 import base64
 import logging
@@ -195,7 +192,7 @@ async def save_file(media) -> Tuple[bool, int]:
         return False, 0
 
 
-async def get_search_results(
+async def get_search_result(
     query: str,
     file_type: Optional[str] = None,
     max_results: int = 10,
@@ -270,6 +267,89 @@ async def get_search_results(
     set_cached_search(cache_key, result)
     return result
 
+
+
+# T below 👇 
+
+
+async def get_search_results(
+    query: str,
+    file_type: Optional[str] = None,
+    max_results: int = 10,
+    offset: int = 0,
+    filter: bool = False,
+):
+    cache_key = f"{query}:{file_type}:{max_results}:{offset}"
+    cached = get_cached_search(cache_key)
+    if not is_miss(cached):
+        return cached
+
+    regex = compile_search_regex(build_search_pattern(query))
+    if regex is None:
+        return [], "", 0
+
+    filter_query = {
+        "$or": [
+            {"file_name": regex},
+            {"caption": regex},
+        ]
+    } if USE_CAPTION_FILTER else {"file_name": regex}
+
+    if file_type:
+        filter_query["file_type"] = file_type
+
+    max_results = max(2, max_results + (max_results % 2))
+    offset = max(0, offset)
+
+    if has_secondary_db() and Media2 is not None:
+        count1, count2 = await asyncio.gather(
+            Media.count_documents(filter_query),
+            Media2.count_documents(filter_query),
+        )
+
+        total_results = count1 + count2
+
+        if offset >= total_results:
+            return [], "", total_results
+
+        skip2 = min(offset, count2)
+        files = await (
+            Media2.find(filter_query)
+            .sort("$natural", -1)
+            .skip(skip2)
+            .limit(max_results)
+            .to_list(length=max_results)
+        )
+
+        remaining = max_results - len(files)
+
+        if remaining and offset + len(files) > count2:
+            skip1 = max(0, offset - count2)
+            extra = await (
+                Media.find(filter_query)
+                .sort("$natural", -1)
+                .skip(skip1)
+                .limit(remaining)
+                .to_list(length=remaining)
+            )
+            files.extend(extra)
+
+    else:
+        total_results, files = await asyncio.gather(
+            Media.count_documents(filter_query),
+            Media.find(filter_query)
+            .sort("$natural", -1)
+            .skip(offset)
+            .limit(max_results)
+            .to_list(length=max_results),
+        )
+
+    next_offset = offset + len(files)
+    next_offset = next_offset if next_offset < total_results else ""
+
+    result = (files, next_offset, total_results)
+    set_cached_search(cache_key, result)
+    return result
 
 async def get_bad_files(query: str, file_type: Optional[str] = None, filter: bool = False):
     raw_pattern = build_search_pattern(query)

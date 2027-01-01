@@ -17,7 +17,6 @@ _PROMPT_TTL_SEC = 180
 
 TOGGLE_SPECS = [
     ("auto_ffilter", "ᴀᴜᴛᴏ-ꜰɪʟᴛᴇʀ"),
-    ("imdb", "ɪᴍᴅʙ ᴘᴏꜱᴛᴇʀ"),
     ("spell_check", "ꜱᴘᴇʟʟ ᴄʜᴇᴄᴋ"),
     ("auto_delete", "ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ"),
     ("file_secure", "ᴘʀᴏᴛᴇᴄᴛ ꜰɪʟᴇ"),

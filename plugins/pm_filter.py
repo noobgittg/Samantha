@@ -13,7 +13,7 @@ from info import *
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto
 from pyrogram import Client, filters, enums
 from pyrogram.errors import UserIsBlocked, MessageNotModified, PeerIdInvalid
-from utils import get_size, is_subscribed, get_poster, temp, get_settings, save_group_settings, send_all, check_verification, get_token
+from utils import get_size, is_subscribed, temp, get_settings, save_group_settings, send_all, check_verification, get_token
 from database.users_chats_db import db
 from database.ia_filterdb import Media, Media2, get_file_details, get_search_results, get_bad_files, db as clientDB, db2 as clientDB2
 from database.filters_mdb import del_all, find_filter, get_filters
@@ -24,6 +24,22 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.ERROR)
 
 BUTTONS = {}
+
+def _build_refine_rows(userid: int):
+    return [
+        [
+            InlineKeyboardButton("🌐 ʟᴀɴɢ", callback_data=f"af_menu#{userid}#lang"),
+            InlineKeyboardButton("🔊 ᴀᴜᴅɪᴏ", callback_data=f"af_menu#{userid}#audio"),
+            InlineKeyboardButton("🎬 ǫᴜᴀʟɪᴛʏ", callback_data=f"af_menu#{userid}#quality"),
+        ],
+        [
+            InlineKeyboardButton("📅 ʏᴇᴀʀ", callback_data=f"af_menu#{userid}#year"),
+            InlineKeyboardButton("📺 ꜱᴇᴀꜱᴏɴ", callback_data=f"af_menu#{userid}#season"),
+            InlineKeyboardButton("🎞 ᴇᴘɪꜱᴏᴅᴇ", callback_data=f"af_menu#{userid}#episode"),
+            InlineKeyboardButton("📚 ꜱᴇʀɪᴇꜱ", callback_data=f"af_refine#{userid}#series"),
+        ],
+    ]
+
 SPELL_CHECK = {}
 
 # simple in-memory cache for search results (no redis)
@@ -54,6 +70,82 @@ async def give_filter(client, message):
     if gmanual is not False:
         return
     await auto_ffilter(client, message)
+
+
+@Client.on_callback_query(filters.regex(r"^af_menu#"))
+async def af_menu_handler(bot, query):
+    _, userid, cat = query.data.split("#", 2)
+    if int(userid) not in [query.from_user.id, 0]:
+        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    menus = {
+        "lang": [
+            [InlineKeyboardButton("Eɴɢʟɪꜱʜ", callback_data=f"af_refine#{userid}#eng"), InlineKeyboardButton("Hɪɴᴅɪ", callback_data=f"af_refine#{userid}#hin"), InlineKeyboardButton("Tᴀᴍɪʟ", callback_data=f"af_refine#{userid}#tam")],
+            [InlineKeyboardButton("Mᴀʟᴀʏᴀʟᴀᴍ", callback_data=f"af_refine#{userid}#mal"), InlineKeyboardButton("Kᴀɴɴᴀᴅᴀ", callback_data=f"af_refine#{userid}#kan"), InlineKeyboardButton("Tᴇʟᴜɢᴜ", callback_data=f"af_refine#{userid}#tel")],
+        ],
+        "audio": [
+            [InlineKeyboardButton("Dᴜᴀʟ Aᴜᴅɪᴏ", callback_data=f"af_refine#{userid}#dual"), InlineKeyboardButton("Mᴜʟᴛɪ Aᴜᴅɪᴏ", callback_data=f"af_refine#{userid}#multi")],
+            [InlineKeyboardButton("DD5.1", callback_data=f"af_refine#{userid}#dd5.1"), InlineKeyboardButton("AAC", callback_data=f"af_refine#{userid}#aac")],
+        ],
+        "quality": [
+            [InlineKeyboardButton("480p", callback_data=f"af_refine#{userid}#480p"), InlineKeyboardButton("720p", callback_data=f"af_refine#{userid}#720p"), InlineKeyboardButton("1080p", callback_data=f"af_refine#{userid}#1080p")],
+            [InlineKeyboardButton("4K / 2160p", callback_data=f"af_refine#{userid}#2160p"), InlineKeyboardButton("HEVC", callback_data=f"af_refine#{userid}#hevc"), InlineKeyboardButton("HDRip", callback_data=f"af_refine#{userid}#hdrip")],
+        ],
+        "year": [
+            [InlineKeyboardButton("2027", callback_data=f"af_refine#{userid}#2027"), InlineKeyboardButton("2026", callback_data=f"af_refine#{userid}#2026"), InlineKeyboardButton("2025", callback_data=f"af_refine#{userid}#2025")],
+            [InlineKeyboardButton("2024", callback_data=f"af_refine#{userid}#2024"), InlineKeyboardButton("2023", callback_data=f"af_refine#{userid}#2023"), InlineKeyboardButton("2022", callback_data=f"af_refine#{userid}#2022")],
+        ],
+        "season": [
+            [InlineKeyboardButton("S01", callback_data=f"af_refine#{userid}#S01"), InlineKeyboardButton("S02", callback_data=f"af_refine#{userid}#S02"), InlineKeyboardButton("S03", callback_data=f"af_refine#{userid}#S03")],
+            [InlineKeyboardButton("S04", callback_data=f"af_refine#{userid}#S04"), InlineKeyboardButton("S05", callback_data=f"af_refine#{userid}#S05"), InlineKeyboardButton("S06", callback_data=f"af_refine#{userid}#S06")],
+        ],
+        "episode": [
+            [InlineKeyboardButton("E01", callback_data=f"af_refine#{userid}#E01"), InlineKeyboardButton("E02", callback_data=f"af_refine#{userid}#E02"), InlineKeyboardButton("E03", callback_data=f"af_refine#{userid}#E03")],
+            [InlineKeyboardButton("E04", callback_data=f"af_refine#{userid}#E04"), InlineKeyboardButton("E05", callback_data=f"af_refine#{userid}#E05"), InlineKeyboardButton("E06", callback_data=f"af_refine#{userid}#E06")],
+        ],
+    }
+    btn = menus.get(cat, []) + [[InlineKeyboardButton("◀️ ʙᴀᴄᴋ", callback_data=f"af_refine#{userid}#__HOME__")]]
+    try:
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+    except MessageNotModified:
+        pass
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^af_refine#"))
+async def af_refine_handler(bot, query):
+    _, userid, token = query.data.split("#", 2)
+    if int(userid) not in [query.from_user.id, 0]:
+        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    base_kw = temp.KEYWORD.get(query.from_user.id)
+    if not base_kw:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    search_q = base_kw if token == "__HOME__" else f"{base_kw} {token}"
+    files, offset, total_results = await get_search_results(search_q, offset=0, filter=True)
+    if not files:
+        return await query.answer(f"❌ ɴᴏ ꜰɪʟᴇꜱ ꜰᴏᴜɴᴅ ꜰᴏʀ {search_q}", show_alert=True)
+    settings = await get_settings(query.message.chat.id)
+    temp.SEND_ALL_TEMP[query.from_user.id] = files
+    pre = 'filep' if settings['file_secure'] else 'file'
+    if settings['button']:
+        btn = [[InlineKeyboardButton(text=f"[{get_size(f.file_size)}] {f.file_name}", callback_data=f'{pre}#{f.file_id}')] for f in files]
+    else:
+        btn = [[InlineKeyboardButton(text=f"{f.file_name}", callback_data=f'{pre}#{f.file_id}'), InlineKeyboardButton(text=f"{get_size(f.file_size)}", callback_data=f'{pre}#{f.file_id}')] for f in files]
+    for _r in reversed(_build_refine_rows(query.from_user.id)):
+        btn.insert(0, _r)
+    btn.insert(0, [InlineKeyboardButton("! Sᴇɴᴅ Aʟʟ Tᴏ PM !", callback_data=f"send_fall#{pre}#0#{userid}")])
+    if offset != "":
+        key = f"{query.message.chat.id}-{query.message.id}"
+        BUTTONS[key] = search_q
+        limit = 10 if settings.get('max_btn') else int(MAX_B_TN)
+        total_pages = math.ceil(int(total_results) / limit)
+        btn.append([InlineKeyboardButton("𝐏𝐀𝐆𝐄", callback_data="pages"), InlineKeyboardButton(text=f"1/{total_pages}", callback_data="pages"), InlineKeyboardButton(text="𝐍𝐄𝐗𝐓 ➪", callback_data=f"next_{userid}_{key}_{offset}")])
+    else:
+        btn.append([InlineKeyboardButton(text="1/1", callback_data="pages")])
+    try:
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+    except MessageNotModified:
+        pass
+    await query.answer()
 
 @Client.on_callback_query(filters.regex(r"^next"))
 async def next_page(bot, query):
@@ -893,12 +985,7 @@ async def auto_ffilter(client, msg, spoll=False):
             search = message.text
             files, offset, total_results = await get_search_results(search, offset=0, filter=True)
             if not files:
-                if settings["spell_check"]:
-                    await advantage_spell_chok(client, msg)
-                    await advantage_spel(client, msg)
-                    return
-                else:
-                    return
+                return
         else:
             return
     else:
@@ -917,6 +1004,8 @@ async def auto_ffilter(client, msg, spoll=False):
         ] for file in files]
 
     btn.insert(0, [InlineKeyboardButton(f'ᴍᴏᴠɪᴇ', 'minfo'), InlineKeyboardButton(f'ꜱᴇʀɪᴇꜱ', 'sinfo')])
+    for _r in reversed(_build_refine_rows(message.from_user.id)):
+        btn.insert(0, _r)
     btn.insert(0, [InlineKeyboardButton("! Sᴇɴᴅ Aʟʟ Tᴏ PM !", callback_data=f"send_fall#{pre}#{0}#{message.from_user.id}")])
 
     if offset != "":
@@ -935,37 +1024,8 @@ async def auto_ffilter(client, msg, spoll=False):
     else:
         btn.append([InlineKeyboardButton(text="1/1", callback_data="pages")])
 
-    from utils import get_admin_settings
-    _adm_cfg = await get_admin_settings()
-    _imdb_on = bool(settings.get("imdb", False) or _adm_cfg.get("imdb", False))
-    imdb = await get_poster(search, file=(files[0]).file_name) if _imdb_on else None
-    TEMPLATE = settings['template']
-    if imdb:
-        cap = TEMPLATE.format(
-            query=search, title=imdb['title'], votes=imdb['votes'], aka=imdb["aka"], seasons=imdb["seasons"],
-            box_office=imdb['box_office'], localized_title=imdb['localized_title'], kind=imdb['kind'],
-            imdb_id=imdb["imdb_id"], cast=imdb["cast"], runtime=imdb["runtime"], countries=imdb["countries"],
-            certificates=imdb["certificates"], languages=imdb["languages"], director=imdb["director"],
-            writer=imdb["writer"], producer=imdb["producer"], composer=imdb["composer"],
-            cinematographer=imdb["cinematographer"], music_team=imdb["music_team"], distributors=imdb["distributors"],
-            release_date=imdb['release_date'], year=imdb['year'], genres=imdb['genres'], poster=imdb['poster'],
-            plot=imdb['plot'], rating=imdb['rating'], url=imdb['url'], **locals()
-        )
-    else:
-        cap = f"<b>Hᴇʏ {message.from_user.mention}, Hᴇʀᴇ ɪs Wʜᴀᴛ I Fᴏᴜɴᴅ Iɴ Mʏ Dᴀᴛᴀʙᴀsᴇ Fᴏʀ Yᴏᴜʀ Qᴜᴇʀʏ {search}.</b>"
-
-    if imdb and imdb.get('poster'):
-        try:
-            await message.reply_photo(photo=imdb.get('poster'), caption=cap[:1024], reply_markup=InlineKeyboardMarkup(btn))
-        except (MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty):
-            pic = imdb.get('poster')
-            poster = pic.replace('.jpg', "._V1_UX360.jpg")
-            await message.reply_photo(photo=poster, caption=cap[:1024], reply_markup=InlineKeyboardMarkup(btn))
-        except Exception as e:
-            logger.exception(e)
-            await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
-    else:
-        await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+    cap = f"<b>Hᴇʏ {message.from_user.mention}, Hᴇʀᴇ ɪs Wʜᴀᴛ I Fᴏᴜɴᴅ Iɴ Mʏ Dᴀᴛᴀʙᴀsᴇ Fᴏʀ Yᴏᴜʀ Qᴜᴇʀʏ {search}.</b>"
+    await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
 
     if spoll:
         await msg.message.delete()

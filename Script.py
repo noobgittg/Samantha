@@ -119,8 +119,6 @@ class script(object):
         "<b>📦 Extra Modules</b>\n"
         "• /id - <code>Get user or chat ID</code>\n"
         "• /info - <code>Get user profile info</code>\n"
-        "• /imdb - <code>Fetch IMDb details</code>\n"
-        "• /search - <code>Search movie metadata</code>"
     )
 
     ADMIN_TXT = _sc(
@@ -222,13 +220,6 @@ class script(object):
         "<b>{file_name}</b>\n"
         "📦 Size: {file_size}\n"
         "🚀 Updates: <a href=\"https://t.me/KnMoviez\">KnMoviez</a>"
-    )
-
-    IMDB_TEMPLATE_TXT = _sc(
-        "<b>📦 Query:</b> {query}\n"
-        "<b>✅ Title:</b> <a href={url}>{title}</a>\n"
-        "• Genres: {genres}\n"
-        "• Year: <a href={url}/releaseinfo>{year}</a>"
     )
 
     ALL_FILTERS = _sc("<b>🔧 Hey {}, choose a filter module below.</b>")

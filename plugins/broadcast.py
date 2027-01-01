@@ -181,18 +181,15 @@ async def process_broadcast_batch(
     return success, blocked, deleted, failed
 
 # ⚡ Main broadcast handlers
-@Client.on_message(filters.command("broadcast") & filters.user(ADMINS) & filters.reply)
+@Client.on_message(filters.command("broadcast") & filters.user(ADMINS))
 async def user_broadcast(bot: Client, message: Message):
+    if not message.reply_to_message:
+        return await message.reply_text("❌ ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴡɪᴛʜ /broadcast", quote=True)
     """⚡ Ultra-fast user broadcast with smart batching"""
     users = await db.get_all_users()
     b_msg = message.reply_to_message
     
-    # ⚡ Cache check
-    cache_key = f"broadcast_{b_msg.id}"
-    cached_result = await broadcast_cache.get(cache_key)
-    if cached_result:
-        await message.reply_text(cached_result)
-        return
+
     
     sts = await message.reply_text("**⚡ ɪɴɪᴛɪᴀʟɪᴢɪɴɢ ʙʀᴏᴀᴅᴄᴀꜱᴛ...**")
     
@@ -218,7 +215,7 @@ async def user_broadcast(bot: Client, message: Message):
         
         # ⚡ Update progress every 5 batches
         if (i // batch_size) % 5 == 0 or progress.completed >= total_users:
-            await sts.edit(await progress.format_message())
+            await safe_edit_text(sts, await progress.format_message())
     
     # ⚡ Final summary
     time_taken = progress.elapsed
@@ -234,24 +231,20 @@ async def user_broadcast(bot: Client, message: Message):
         f"└──「 **ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴀꜱʏɴᴄ ᴇɴɢɪɴᴇ** 」"
     )
     
-    await sts.edit(final_message)
-    await broadcast_cache.set(cache_key, final_message)
+    await safe_edit_text(sts, final_message)
     
     # ⚡ Log completion
     logger.info(f"User broadcast completed: {progress.success}/{total_users} success")
 
-@Client.on_message(filters.command("grp_broadcast") & filters.user(ADMINS) & filters.reply)
+@Client.on_message(filters.command("grp_broadcast") & filters.user(ADMINS))
 async def group_broadcast(bot: Client, message: Message):
+    if not message.reply_to_message:
+        return await message.reply_text("❌ ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴡɪᴛʜ /grp_broadcast", quote=True)
     """⚡ Ultra-fast group broadcast with smart batching"""
     chats = await db.get_all_chats()
     b_msg = message.reply_to_message
     
-    # ⚡ Cache check
-    cache_key = f"group_broadcast_{b_msg.id}"
-    cached_result = await broadcast_cache.get(cache_key)
-    if cached_result:
-        await message.reply_text(cached_result)
-        return
+
     
     sts = await message.reply_text("**⚡ ɪɴɪᴛɪᴀʟɪᴢɪɴɢ ɢʀᴏᴜᴘ ʙʀᴏᴀᴅᴄᴀꜱᴛ...**")
     
@@ -275,7 +268,7 @@ async def group_broadcast(bot: Client, message: Message):
         
         # ⚡ Update progress every 5 batches
         if (i // batch_size) % 5 == 0 or progress.completed >= total_chats:
-            await sts.edit(await progress.format_message())
+            await safe_edit_text(sts, await progress.format_message())
     
     # ⚡ Final summary
     time_taken = progress.elapsed
@@ -289,8 +282,7 @@ async def group_broadcast(bot: Client, message: Message):
         f"└──「 **ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴀꜱʏɴᴄ ᴇɴɢɪɴᴇ** 」"
     )
     
-    await sts.edit(final_message)
-    await broadcast_cache.set(cache_key, final_message)
+    await safe_edit_text(sts, final_message)
     
     # ⚡ Log completion
     logger.info(f"Group broadcast completed: {progress.success}/{total_chats} success")

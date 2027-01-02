@@ -176,7 +176,7 @@ class script(object):
         "• Series: <code>Loki S01E04</code>"
     )
 
-    I_CUD_NT = _sc("❌ Could not find {}. Check spelling on Google or IMDb.")
+    I_CUD_NT = _sc("❌ Could not find {}. Check spelling on Google.")
 
     MVE_NT_FND = _sc("❌ Movie not found in database.")
 

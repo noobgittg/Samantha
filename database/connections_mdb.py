@@ -45,7 +45,6 @@ async def add_connection(group_id, user_id) -> bool:
             invalidate_connection_cache(user_id)
             return True
         except Exception:
-            logger.exception("Some error occurred!", exc_info=True)
             return False
     else:
         try:
@@ -59,7 +58,6 @@ async def add_connection(group_id, user_id) -> bool:
             invalidate_connection_cache(user_id)
             return True
         except Exception:
-            logger.exception("Some error occurred!", exc_info=True)
             return False
 
 
@@ -156,5 +154,4 @@ async def delete_connection(user_id, group_id) -> bool:
         invalidate_connection_cache(user_id)
         return True
     except Exception as e:
-        logger.exception(f"Some error occurred! {e}", exc_info=True)
         return False

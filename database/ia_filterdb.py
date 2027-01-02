@@ -56,7 +56,6 @@ def trigger_db_monitor() -> None:
         pass
 
 
-# Primary Database (shared pool)
 client = db_pool.get_primary_client()
 db = db_pool.get_primary_db()
 instance = Instance.from_db(db)
@@ -77,7 +76,6 @@ class Media(Document):
         collection_name = COLLECTION_NAME
 
 
-# Optional Secondary Database (only initialized if SECONDDB_URI is configured)
 if db_pool.has_secondary():
     client2 = db_pool.get_secondary_client()
     db2 = db_pool.get_secondary_db()
@@ -133,10 +131,8 @@ async def choose_mediaDB() -> None:
     if not has_secondary_db() or tempDict.get("indexDB") == DATABASE_URI:
         tempDict["indexDB"] = DATABASE_URI
         saveMedia = Media
-        logger.info("Active DB: Primary (Media)")
     else:
         saveMedia = Media2
-        logger.info("Active DB: Secondary (Media2)")
 
 
 async def save_file(media) -> Tuple[bool, int]:
@@ -165,7 +161,6 @@ async def save_file(media) -> Tuple[bool, int]:
             exists = bool(await Media.count_documents({"file_id": file_id}, limit=1))
 
         if exists:
-            logger.warning(f"{getattr(media, 'file_name', 'no_file')} already exists in DB.")
             return False, 0
 
         target_cls = saveMedia or Media
@@ -179,16 +174,13 @@ async def save_file(media) -> Tuple[bool, int]:
             caption=media.caption.html if media.caption else None,
         )
     except ValidationError:
-        logger.exception("Validation error saving file to database")
         return False, 2
 
     try:
         await file_doc.commit()
         invalidate_file_cache(file_id)
-        logger.info(f"Saved {getattr(media, 'file_name', 'no_file')} successfully")
         return True, 1
     except DuplicateKeyError:
-        logger.warning(f"{getattr(media, 'file_name', 'no_file')} already exists")
         return False, 0
 
 
@@ -266,10 +258,6 @@ async def get_search_result(
     result = (files, next_offset, total_results)
     set_cached_search(cache_key, result)
     return result
-
-
-
-# T below 👇 
 
 
 async def get_search_results(
@@ -446,7 +434,6 @@ async def get_db_free_space(force: bool = False) -> float:
         cache_set(db_stats_cache, "free_mb", free_mb)
         return free_mb
     except Exception as e:
-        logger.error(f"Failed to check DB space: {e}")
         return 0
 
 
@@ -463,17 +450,14 @@ async def auto_switch_db(force: bool = False) -> float:
         if free_mb <= SWITCH_THRESHOLD_MB and tempDict.get("indexDB") == DATABASE_URI:
             tempDict["indexDB"] = SECONDDB_URI
             saveMedia = Media2
-            logger.warning(f"DB switched -> Secondary (free space: {free_mb} MB)")
         elif free_mb >= RETURN_THRESHOLD_MB and tempDict.get("indexDB") == SECONDDB_URI:
             tempDict["indexDB"] = DATABASE_URI
             saveMedia = Media
-            logger.info(f"DB switched -> Primary (free space: {free_mb} MB)")
         elif saveMedia is None:
             saveMedia = Media if tempDict.get("indexDB") == DATABASE_URI else Media2
 
         return free_mb
     except Exception as e:
-        logger.error(f"DB switch error: {e}")
         return 0
 
 
@@ -514,4 +498,3 @@ async def get_media_stats() -> dict:
 
 async def clear_cache() -> None:
     invalidate_file_cache()
-    logger.info("Media & search cache cleared")

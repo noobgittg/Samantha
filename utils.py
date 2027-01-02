@@ -18,10 +18,8 @@ import aiohttp
 
 from plugins.core_cache import (
     format_file_size,
-    get_cached_imdb,
     get_http_session,
     is_miss,
-    set_cached_imdb,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,7 +74,6 @@ def cancel_pending_deletes() -> None:
     _PENDING_DELETE_TASKS.clear()
 
 
-# temp db for banned
 class temp(object):
     BANNED_USERS = []
     BANNED_CHATS = []
@@ -106,7 +103,6 @@ async def is_subscribed(bot, query=None, userid=None):
             if chat and getattr(chat, "invite_link", None):
                 invite_links.append(chat.invite_link)
         except Exception as e:
-            logger.exception(e)
             continue
         else:
             if user.status != enums.ChatMemberStatus.BANNED:
@@ -114,32 +110,30 @@ async def is_subscribed(bot, query=None, userid=None):
     return invite_links
 
 
-
-async def broadcast_messages(user_id, message):
+async def broadcast_messages(target_id, message, is_chat: bool = False):
     try:
-        await message.copy(chat_id=user_id)
+        await message.copy(chat_id=int(target_id))
         return True, "Success"
     except FloodWait as e:
         wait_s = get_floodwait_seconds(e)
         if wait_s <= 20:
             await asyncio.sleep(wait_s + 0.25)
             try:
-                await message.copy(chat_id=user_id)
+                await message.copy(chat_id=int(target_id))
                 return True, "Success"
             except Exception:
                 return False, "Error"
-        open_breaker(user_id, wait_s, "broadcast")
+        open_breaker(target_id, wait_s, "broadcast")
         return False, "FloodWait"
     except InputUserDeactivated:
-        await db.delete_user(int(user_id))
-        logger.info(f"🧹 ʀᴇᴍᴏᴠᴇᴅ ᴅᴇᴀᴄᴛɪᴠᴀᴛᴇᴅ ᴜꜱᴇʀ | uid={user_id}")
+        if not is_chat:
+            await db.delete_user(int(target_id))
         return False, "Deleted"
     except UserIsBlocked:
-        logger.info(f"⚠️ ᴜꜱᴇʀ ʙʟᴏᴄᴋᴇᴅ ʙᴏᴛ | uid={user_id}")
         return False, "Blocked"
     except PeerIdInvalid:
-        await db.delete_user(int(user_id))
-        logger.info(f"🧹 ʀᴇᴍᴏᴠᴇᴅ ɪɴᴠᴀʟɪᴅ ᴘᴇᴇʀ | uid={user_id}")
+        if not is_chat:
+            await db.delete_user(int(target_id))
         return False, "Error"
     except Exception:
         return False, "Error"
@@ -199,7 +193,6 @@ def get_file_id(msg: Message):
 
 def extract_user(message: Message) -> Union[int, str]:
     """extracts the user from a message"""
-    # https://github.com/SpEcHiDe/PyroGramBot/blob/f30e2cca12002121bad1982f68cd0ff9814ce027/pyrobot/helper_functions/extract_user.py#L7
     user_id = None
     user_first_name = None
     if message.reply_to_message:
@@ -217,7 +210,6 @@ def extract_user(message: Message) -> Union[int, str]:
             user_first_name = required_entity.user.first_name
         else:
             user_id = message.command[1]
-            # don't want to make a request -_-
             user_first_name = user_id
         try:
             user_id = int(user_id)
@@ -261,7 +253,7 @@ def last_online(from_user):
 def split_quotes(text: str) -> List:
     if not any(text.startswith(char) for char in START_CHAR):
         return text.split(None, 1)
-    counter = 1  # ignore first char -> is some kind of quote
+    counter = 1
     while counter < len(text):
         if text[counter] == "\\":
             counter += 1
@@ -271,9 +263,7 @@ def split_quotes(text: str) -> List:
     else:
         return text.split(None, 1)
 
-    # 1 to avoid starting quote, and counter is exclusive so avoids ending
     key = remove_escapes(text[1:counter].strip())
-    # index will be in range, or `else` would have been executed and returned
     rest = text[counter + 1:].strip()
     if not key:
         key = text[0] + text[0]
@@ -288,19 +278,16 @@ def gfilterparser(text, keyword):
     i = 0
     alerts = []
     for match in BTN_URL_REGEX.finditer(text):
-        # Check if btnurl is escaped
         n_escapes = 0
         to_check = match.start(1) - 1
         while to_check > 0 and text[to_check] == "\\":
             n_escapes += 1
             to_check -= 1
 
-        # if even, not escaped -> create button
         if n_escapes % 2 == 0:
             note_data += text[prev:match.start(1)]
             prev = match.end(1)
             if match.group(3) == "buttonalert":
-                # create a thruple with button label, url, and newline status
                 if bool(match.group(5)) and buttons:
                     buttons[-1].append(InlineKeyboardButton(
                         text=match.group(2),
@@ -344,19 +331,16 @@ def parser(text, keyword):
     i = 0
     alerts = []
     for match in BTN_URL_REGEX.finditer(text):
-        # Check if btnurl is escaped
         n_escapes = 0
         to_check = match.start(1) - 1
         while to_check > 0 and text[to_check] == "\\":
             n_escapes += 1
             to_check -= 1
 
-        # if even, not escaped -> create button
         if n_escapes % 2 == 0:
             note_data += text[prev:match.start(1)]
             prev = match.end(1)
             if match.group(3) == "buttonalert":
-                # create a thruple with button label, url, and newline status
                 if bool(match.group(5)) and buttons:
                     buttons[-1].append(InlineKeyboardButton(
                         text=match.group(2),
@@ -417,7 +401,7 @@ def humanbytes(size):
     return str(round(size, 2)) + " " + Dic_powerN[n] + 'B'
 
 async def get_shortlink(chat_id, link):
-    settings = await get_settings(chat_id) #fetching settings for group
+    settings = await get_settings(chat_id)
     if 'shortlink' in settings.keys():
         URL = settings['shortlink']
     else:
@@ -426,10 +410,10 @@ async def get_shortlink(chat_id, link):
         API = settings['shortlink_api']
     else:
         API = SHORTLINK_API
-    https = link.split(":")[0] #splitting https or http from link
-    if "http" == https: #if https == "http":
+    https = link.split(":")[0]
+    if "http" == https:
         https = "https"
-        link = link.replace("http", https) #replacing http to https
+        link = link.replace("http", https)
     if URL == "api.shareus.in":
         url = f'https://{URL}/shortLink'
         params = {
@@ -444,10 +428,8 @@ async def get_shortlink(chat_id, link):
                     if data["status"] == "success":
                         return data["shortlink"]
                     else:
-                        logger.error(f"Error: {data['message']}")
                         return f'https://{URL}/shortLink?token={API}&format=json&link={link}'
         except Exception as e:
-            logger.error(e)
             return f'https://{URL}/shortLink?token={API}&format=json&link={link}'
     else:
         url = f'https://{URL}/api'
@@ -462,13 +444,11 @@ async def get_shortlink(chat_id, link):
                     if data["status"] == "success":
                         return data["shortenedUrl"]
                     else:
-                        logger.error(f"Error: {data['message']}")
                         if URL == 'clicksfly.com':
                             return f'https://{URL}/api?api={API}&url={link}'
                         else:
                             return f'https://{URL}/api?api={API}&link={link}'
         except Exception as e:
-            logger.error(e)
             if URL == 'clicksfly.com':
                 return f'https://{URL}/api?api={API}&url={link}'
             else:
@@ -499,11 +479,9 @@ async def get_verify_shorted_link(num, link):
                     if data["status"] == "success":
                         return data["shortlink"]
                     else:
-                        logger.error(f"Error: {data['message']}")
                         return f'https://{URL}/shortLink?token={API}&format=json&link={link}'
 
         except Exception as e:
-            logger.error(e)
             return f'https://{URL}/shortLink?token={API}&format=json&link={link}'
     else:
         url = f'https://{URL}/api'
@@ -517,13 +495,11 @@ async def get_verify_shorted_link(num, link):
                     if data["status"] == "success":
                         return data["shortenedUrl"]
                     else:
-                        logger.error(f"Error: {data['message']}")
                         if URL == 'clicksfly.com':
                             return f'https://{URL}/api?api={API}&url={link}'
                         else:
                             return f'https://{URL}/api?api={API}&link={link}'
         except Exception as e:
-            logger.error(e)
             if URL == 'clicksfly.com':
                 return f'https://{URL}/api?api={API}&url={link}'
             else:
@@ -572,7 +548,6 @@ async def send_all(bot, userid, files, ident):
     invite_links = await is_subscribed(bot=bot, userid=userid)
     btn = []
     if AUTH_CHANNEL and len(invite_links) >= 1:
-        #this is written by tg: @programcrasher
         for chnl_num, link in enumerate(invite_links, start=1):
             if chnl_num == 1:
                 channel_num = "1sᴛ"
@@ -623,7 +598,6 @@ async def send_all(bot, userid, files, ident):
                                                         file_size='' if size is None else size,
                                                         file_caption='' if f_caption is None else f_caption)
             except Exception as e:
-                logger.warning(f"⚠️ ᴄᴀᴘᴛɪᴏɴ ꜰᴏʀᴍᴀᴛ ᴇʀʀᴏʀ | err={type(e).__name__}")
                 f_caption = f_caption
         if f_caption is None:
             f_caption = f"{title}"
@@ -643,13 +617,10 @@ async def send_all(bot, userid, files, ident):
                 )
             )
         except UserIsBlocked:
-            logger.error(f"Usᴇʀ: {userid} ʙʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ. Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ!")
             return "Usᴇʀ ɪs ʙʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ ! Uɴʙʟᴏᴄᴋ ᴛᴏ sᴇɴᴅ ғɪʟᴇs!"
         except PeerIdInvalid:
-            logger.error("Eʀʀᴏʀ: Pᴇᴇʀ ID ɪɴᴠᴀʟɪᴅ !")
             return "Pᴇᴇʀ ID ɪɴᴠᴀʟɪᴅ !"
         except Exception as e:
-            logger.error(f"Eʀʀᴏʀ: {e}")
             return f"Eʀʀᴏʀ: {e}"
     return 'done'
 

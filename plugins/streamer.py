@@ -178,7 +178,7 @@ async def resolve_media_metadata(file_id: str) -> Dict[str, Any]:
         except asyncio.TimeoutError:
             raise StreamHTTPError(503, "Database lookup timed out")
         except Exception as e:
-            logger.warning(f"Database lookup error for {file_id}: {e}")
+            pass
 
     if details:
         doc = details[0]
@@ -230,7 +230,6 @@ async def _refresh_media_message(bot: Any, file_id: str):
     try:
         return await bot.send_cached_media(chat_id=LOG_CHANNEL, file_id=file_id)
     except Exception as e:
-        logger.warning(f"Unable to refresh file reference for {file_id}: {e}")
         return None
 
 
@@ -358,7 +357,6 @@ async def handle_stream_request(request: web.Request, as_attachment: bool = Fals
             except asyncio.TimeoutError:
                 if resp is None:
                     raise StreamHTTPError(503, "Media stream timed out")
-                logger.warning(f"Stream chunk timeout for {file_id}")
                 break
             except (ConnectionResetError, (ClientConnectionError, ConnectionResetError), asyncio.CancelledError):
                 break
@@ -366,9 +364,7 @@ async def handle_stream_request(request: web.Request, as_attachment: bool = Fals
                 raise
             except Exception as e:
                 if resp is None:
-                    logger.warning(f"Media stream start failed for {file_id}: {e}")
                     raise StreamHTTPError(503, "Unable to stream media from Telegram")
-                logger.warning(f"Media stream interrupted for {file_id}: {e}")
                 break
 
         if resp is None:

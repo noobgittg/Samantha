@@ -328,7 +328,7 @@ class Database:
                 upsert=True,
             )
         except Exception as e:
-            logger.warning(f"⚠️ ᴀᴅᴍɪɴ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴀʟʟʙᴀᴄᴋ | err={type(e).__name__}")
+            pass
         set_cached_admin_settings(defaults, "global")
         return dict(defaults)
 
@@ -346,7 +346,7 @@ class Database:
                 upsert=True,
             )
         except Exception as e:
-            logger.error(f"❌ ᴀᴅᴍɪɴ ꜱᴇᴛᴛɪɴɢꜱ ᴡʀɪᴛᴇ ꜰᴀɪʟᴇᴅ | err={type(e).__name__}")
+            pass
         invalidate_admin_settings()
         set_cached_admin_settings(current, "global")
         return dict(current)
@@ -360,7 +360,7 @@ class Database:
                 upsert=True,
             )
         except Exception as e:
-            logger.error(f"❌ ᴀᴅᴍɪɴ ꜱᴇᴛᴛɪɴɢꜱ ʀᴇꜱᴇᴛ ꜰᴀɪʟᴇᴅ | err={type(e).__name__}")
+            pass
         invalidate_admin_settings()
         set_cached_admin_settings(defaults, "global")
         return dict(defaults)

@@ -9,9 +9,9 @@ from info import ADMINS
 DATABASES = (Media, Media2)
 
 DELETE_BATCH_SIZE = 80
-EDIT_UPDATE_INTERVAL = 2.5  # seconds
+EDIT_UPDATE_INTERVAL = 2.5
 
-ADMIN_LOG = ADMINS[0] if ADMINS else None  # ensure defined
+ADMIN_LOG = ADMINS[0] if ADMINS else None
 
 
 async def safe_edit_message(msg: Message, text: str):
@@ -64,7 +64,7 @@ async def batch_hard_delete(client, db, regex_query, progress_msg: Message, keyw
                 )
                 last_edit_time = current_time
 
-            await asyncio.sleep(0.6)  # gentle rate limit
+            await asyncio.sleep(0.6)
 
         except FloodWait as fw:
             await asyncio.sleep(fw.value + 2)

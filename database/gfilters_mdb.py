@@ -59,7 +59,7 @@ async def add_gfilter(gfilters, text, reply_text, btn, file, alert) -> None:
         await mycol.update_one({"text": str(text)}, {"$set": data}, upsert=True)
         invalidate_gfilter_cache()
     except Exception:
-        logger.exception("Some error occured!", exc_info=True)
+        pass
 
 
 async def find_gfilter(gfilters, name) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:

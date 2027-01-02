@@ -9,11 +9,9 @@ import re
 import sys
 from typing import Any, Optional
 
-# 512 KB cap for Koyeb free-tier disk safety
 MAX_LOG_BYTES = 524_288
 MAX_LOG_BACKUPS = 1
 
-# Strict 1-emoji-per-line palette
 ALLOWED_EMOJIS = ("✅", "❌", "⚠️", "🚀", "🔧", "📦", "🧹", "🔥")
 
 _SMALLCAPS_TABLE = str.maketrans({
@@ -27,18 +25,17 @@ _SMALLCAPS_TABLE = str.maketrans({
     "V": "ᴠ", "W": "ᴡ", "X": "x", "Y": "ʏ", "Z": "ᴢ",
 })
 
-# Tokens that must NEVER be converted to small-caps
 _PROTECTED_RE = re.compile(
     r"("
-    r"<[^>]+>"                                                          # HTML tags
-    r"|\{\{|\}\}|\{[^{}]*\}"                                            # format placeholders
-    r"|(?:https?|tg)://[^\s<>\"'`]+"                                    # URLs
-    r"|(?:t\.me|telegram\.me|telegram\.dog)/[^\s<>\"'`]+"               # Telegram short URLs
-    r"|[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9-.]+"                  # emails / UPI IDs
-    r"|(?<![\w/])@[A-Za-z0-9_]{3,}"                                     # @mentions
-    r"|(?<![\w/])/[a-z][a-z0-9_]{1,31}\b"                               # /commands
-    r"|&[A-Za-z0-9#]+;"                                                 # HTML entities
-    r"|%(?:\([^)]+\))?[#0\- +]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrsab%]"  # printf specs
+    r"<[^>]+>"
+    r"|\{\{|\}\}|\{[^{}]*\}"
+    r"|(?:https?|tg)://[^\s<>\"'`]+"
+    r"|(?:t\.me|telegram\.me|telegram\.dog)/[^\s<>\"'`]+"
+    r"|[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9-.]+"
+    r"|(?<![\w/])@[A-Za-z0-9_]{3,}"
+    r"|(?<![\w/])/[a-z][a-z0-9_]{1,31}\b"
+    r"|&[A-Za-z0-9#]+;"
+    r"|%(?:\([^)]+\))?[#0\- +]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrsab%]"
     r")"
 )
 
@@ -55,7 +52,6 @@ _EMOJI_STRIP_RE = re.compile(
     flags=re.UNICODE,
 )
 
-# Secret / PII redaction patterns
 _BOT_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{20,64}\b")
 _DB_URI_RE = re.compile(r"(?i)\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqps?)://[^\s'\"`<>]+")
 _URI_CREDS_RE = re.compile(r"(?i)\b(https?)://([^\s:@/]+):([^\s@/]+)@")
@@ -159,7 +155,6 @@ class KoyebSafeFormatter(logging.Formatter):
         super().__init__(fmt=fmt, datefmt=datefmt, style=style)
 
     def format(self, record: logging.LogRecord) -> str:
-        # Never emit multi-line tracebacks into Koyeb logs or Logs.txt
         exc_name = ""
         if record.exc_info and record.exc_info[0] is not None:
             exc_name = record.exc_info[0].__name__
@@ -268,15 +263,11 @@ def setup_logging(log_file: str = "Logs.txt", level: int = logging.INFO) -> logg
             if isinstance(h, logging.handlers.RotatingFileHandler):
                 h.setFormatter(formatter)
 
-    for noisy in ("pyrogram", "pymongo", "motor", "imdbpy", "cinemagoer", "aiohttp.access", "httpx", "urllib3"):
+    for noisy in ("pyrogram", "pymongo", "motor", "aiohttp.access", "httpx", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.ERROR)
 
     return root
 
-
-# ---------------------------------------------------------------------------
-# UI Styling & Colour-Button Helpers (NO BTN_ICONS / TEXT_EMOJIS / custom emoji)
-# ---------------------------------------------------------------------------
 
 _BTN_STYLE_CHECKED = False
 _HAS_BTN_STYLE = False

@@ -1,61 +1,328 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="dns-prefetch" href="https://unpkg.com">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <title>{{ file_name }} • ᴡᴀᴛᴄʜ</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <script type="module" src="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js" onerror="var s=document.createElement('script');s.type='module';s.src='https://unpkg.com/movi-player@0.4.1/dist/element.js';document.head.appendChild(s);"></script>
   <style>
-    :root { --bg:#090d16; --card:#111827; --border:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --blue:#2563eb; --emerald:#10b981; --amber:#f59e0b; --slate:#334155; }
-    * { box-sizing:border-box; margin:0; padding:0; }
-    body { font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:20px; display:flex; justify-content:center; }
-    .wrap { width:100%; max-width:920px; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:20px; box-shadow:0 18px 36px rgba(0,0,0,.45); }
-    h1 { font-size:1.15rem; word-break:break-word; margin-bottom:8px; }
-    .meta { color:var(--muted); font-size:.9rem; margin-bottom:14px; }
-    video, audio { width:100%; max-height:70vh; border-radius:12px; background:#000; display:block; margin-bottom:16px; }
-    .doc-box { padding:24px; border-radius:12px; background:#0b1220; border:1px solid var(--border); margin-bottom:16px; color:var(--muted); text-align:center; }
-    .btns { display:flex; flex-wrap:wrap; gap:10px; }
-    .btn { display:inline-flex; align-items:center; justify-content:center; padding:10px 15px; border-radius:10px; font-weight:600; text-decoration:none; border:none; cursor:pointer; color:#fff; font-size:.92rem; }
-    .btn-blue { background:var(--blue); }
-    .btn-emerald { background:var(--emerald); }
-    .btn-amber { background:var(--amber); color:#111827; }
-    .btn-slate { background:var(--slate); }
+    :root { --bg:#070b14; --card:#0e1525; --card2:#131c31; --bdr:#1e2b45; --txt:#eef2ff; --mut:#8b9bb8; --acc:#3b82f6; --grn:#16a34a; --pill:#162038; }
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh;padding:12px}
+    .wrap{max-width:1020px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+    .card{background:var(--card);border:1px solid var(--bdr);border-radius:14px;padding:14px}
+    .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+    h1{font-size:1.05rem;word-break:break-word}
+    .meta{color:var(--mut);font-size:.82rem;margin-top:3px}
+    .stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--bdr)}
+    .stage video,.stage audio,.stage movi-player{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+    .stage.audio-mode{aspect-ratio:auto;min-height:96px;padding:14px}
+    .unmute{position:absolute;top:12px;right:12px;z-index:10;background:rgba(0,0,0,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;display:none}
+    .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--card2);border:1px solid var(--bdr);border-radius:10px;padding:8px;margin-top:8px}
+    .lbl{font-size:10.5px;font-weight:800;color:var(--mut);min-width:66px}
+    .btn{background:var(--pill);color:var(--txt);border:1px solid var(--bdr);border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+    .btn.on{background:var(--acc);color:#fff;border-color:transparent}
+    .btn.grn{background:var(--grn);color:#fff;border-color:transparent}
+    .btn select{background:transparent;color:inherit;border:none;outline:none;font-size:11.5px;font-weight:700;cursor:pointer}
+    .btn select option{background:var(--card);color:var(--txt)}
+    .players{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;margin-top:8px}
+    .pbtn{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;text-decoration:none;background:var(--card2);color:var(--txt);border:1px solid var(--bdr)}
+    .pbtn:hover{border-color:var(--acc)}
+    .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;border:1px solid #334155;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;z-index:99;display:none}
   </style>
 </head>
 <body>
   <main class="wrap">
-    <section class="card">
-      <h1>🎬 {{ file_name }}</h1>
-      <div class="meta">📦 {{ file_size }} • {{ mime_type }}</div>
-      {% if mime_type.startswith('audio/') %}
-        <audio id="player" controls autoplay preload="auto" src="{{ stream_url }}"></audio>
-      {% elif mime_type.startswith('video/') or file_name.lower().endswith(('.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v')) %}
-        <video id="player" controls autoplay preload="auto" playsinline src="{{ stream_url }}"></video>
-      {% else %}
-        <div class="doc-box">📦 ᴅᴏᴄᴜᴍᴇɴᴛ / ꜰɪʟᴇ ʀᴇᴀᴅʏ ꜰᴏʀ ꜰᴀꜱᴛ ᴅᴏᴡɴʟᴏᴀᴅ</div>
-      {% endif %}
-      <div class="btns">
-        <a class="btn btn-emerald" href="{{ download_url }}">📦 ꜰᴀꜱᴛ ᴅᴏᴡɴʟᴏᴀᴅ</a>
-        <a class="btn btn-blue" href="{{ dl_page_url }}">🔧 ᴅᴏᴡɴʟᴏᴀᴅ ᴘᴀɢᴇ</a>
-        <a class="btn btn-amber" href="vlc://{{ abs_stream_url }}">🚀 ᴏᴘᴇɴ ᴠʟᴄ</a>
-        <button class="btn btn-slate" onclick="copyWatch()">✅ ᴄᴏᴘʏ ʟɪɴᴋ</button>
-        <a class="btn btn-slate" href="/">🏠 ʜᴏᴍᴇ</a>
+    <section class="card top">
+      <div>
+        <h1>🎬 {{ file_name }}</h1>
+        <div class="meta">📏 {{ file_size }} • {{ mime_type }} • <span id="statusTxt">ʀᴇᴀᴅʏ</span></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn grn" href="{{ download_url }}" download rel="noopener">📦 ꜰᴀꜱᴛ ᴅᴏᴡɴʟᴏᴀᴅ</a>
+        <a class="btn" href="{{ dl_page_url }}">🔧 ᴅʟ ᴘᴀɢᴇ</a>
+        <a class="btn" href="/">🏠 ʜᴏᴍᴇ</a>
       </div>
     </section>
+
+    <div class="stage" id="stage">
+      <button class="unmute" id="unmuteBtn" type="button">🔊 ᴛᴀᴘ ᴛᴏ ᴘʟᴀʏ (ꜰᴜʟʟ ꜱᴏᴜɴᴅ)</button>
+    </div>
+
+    <section class="card" id="ctrlCard">
+      <div class="row">
+        <span class="lbl">ᴘʟᴀʏʙᴀᴄᴋ</span>
+        <button class="btn on" id="playBtn" type="button">▶ ᴘʟᴀʏ</button>
+        <button class="btn" id="m10Btn" type="button">◀ -10s</button>
+        <button class="btn" id="p10Btn" type="button">+10s ▶</button>
+        <button class="btn" id="loopBtn" type="button">🔁 ʟᴏᴏᴘ</button>
+        <button class="btn on" id="muteBtn" type="button">🔊 ꜱᴏᴜɴᴅ: ᴏɴ</button>
+        <label class="btn">⚡ <select id="spdSel"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1.0x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2.0x</option></select></label>
+        <button class="btn" id="pipBtn" type="button">📺 ᴘɪᴘ</button>
+        <button class="btn" id="fsBtn" type="button">⛶ ꜰᴜʟʟ</button>
+        <button class="btn" id="engBtn" type="button">🎛️ ᴇɴɢɪɴᴇ</button>
+      </div>
+      <div class="row">
+        <span class="lbl">ᴛʀᴀᴄᴋꜱ & ꜱᴜʙ</span>
+        <label class="btn">🔊 ᴀᴜᴅɪᴏ <select id="audioSel" disabled><option value="">ᴅᴇꜰᴀᴜʟᴛ</option></select></label>
+        <label class="btn">💬 ꜱᴜʙ <select id="subSel" disabled><option value="off">ᴏꜰꜰ</option></select></label>
+        <button class="btn" id="ccBtn" type="button">💬 ᴄᴄ: ᴏꜰꜰ</button>
+        <label class="btn">📂 ʟᴏᴀᴅ ꜱʀᴛ/ᴠᴛᴛ <input id="subFile" type="file" accept=".vtt,.srt,.ttml,.xml" hidden></label>
+        <button class="btn" id="subSyncM" type="button">-100ms</button>
+        <span class="btn" id="subSyncVal">0.0s</span>
+        <button class="btn" id="subSyncP" type="button">+100ms</button>
+        <button class="btn" id="copyBtn" type="button">🔗 ᴄᴏᴘʏ ᴜʀʟ</button>
+      </div>
+    </section>
+
+    <section class="card" id="extCard">
+      <div class="lbl">🚀 ᴇxᴛᴇʀɴᴀʟ ᴘʟᴀʏᴇʀꜱ (ᴅɪʀᴇᴄᴛ ʜᴛᴛᴘ 206)</div>
+      <div class="players" id="extPlayers"></div>
+    </section>
   </main>
+  <div class="toast" id="toast"></div>
   <script>
-    (function(){
-      const p = document.getElementById('player');
-      if (!p) return;
-      const forceFullSound = () => { p.muted = false; p.volume = 1.0; };
-      forceFullSound();
-      p.addEventListener('play', forceFullSound);
-      p.addEventListener('loadedmetadata', forceFullSound);
-      p.addEventListener('volumechange', () => { if (p.muted) p.muted = false; });
-    })();
-    function copyWatch(){ navigator.clipboard?.writeText(location.href).then(()=>alert('ᴄᴏᴘɪᴇᴅ ᴡᴀᴛᴄʜ ʟɪɴᴋ!')).catch(()=>{}); }
+    const FILE_NAME = {{ file_name | tojson }};
+    const MIME_TYPE = {{ mime_type | tojson }};
+    const STREAM_URL = new URL({{ stream_url | tojson }}, location.origin).href;
+    const stage = document.getElementById("stage");
+    const unmuteBtn = document.getElementById("unmuteBtn");
+    const audioSel = document.getElementById("audioSel");
+    const subSel = document.getElementById("subSel");
+    const ccBtn = document.getElementById("ccBtn");
+    const spdSel = document.getElementById("spdSel");
+    const statusTxt = document.getElementById("statusTxt");
+    const toastEl = document.getElementById("toast");
+    let playerEl = null, activeEngine = "native", ccEnabled = false, selectedSub = "off", subOffset = 0, localSubFile = null, localSubUrls = [];
+
+    function toast(msg){ toastEl.textContent = msg; toastEl.style.display = "block"; clearTimeout(toastEl._t); toastEl._t = setTimeout(() => toastEl.style.display = "none", 2600); }
+    function getMoviApi(el = playerEl){ return el && el.player ? el.player : null; }
+    function isAudioOnly(){ return MIME_TYPE.startsWith("audio/") || /\.(mp3|m4a|aac|ogg|opus|flac|wav)$/i.test(FILE_NAME); }
+    function isPlayable(){ return isAudioOnly() || MIME_TYPE.startsWith("video/") || /\.(mp4|m4v|webm|mov|mkv|avi|ts|m2ts)$/i.test(FILE_NAME); }
+    function needsMovi(){ return /(dd5\.1|ddp|ac3|e-?ac3|dts|atmos|hevc|x265|h\.?265|dual|multi)/i.test(FILE_NAME) || /\.mkv$/i.test(FILE_NAME); }
+
+    function ensureFullSound(el){
+      if (!el) return;
+      try {
+        el.muted = false; el.volume = 1.0;
+        const api = getMoviApi(el);
+        if (api && typeof api.setMuted === "function") api.setMuted(false);
+        if (api && typeof api.setVolume === "function") api.setVolume(1);
+      } catch(_){}
+      updateMuteUI();
+    }
+    function updateMuteUI(){
+      const m = Boolean(playerEl && playerEl.muted);
+      const b = document.getElementById("muteBtn");
+      b.textContent = m ? "🔇 ᴍᴜᴛᴇᴅ" : "🔊 ꜱᴏᴜɴᴅ: ᴏɴ";
+      b.classList.toggle("on", !m);
+    }
+    function updatePlayUI(){
+      const p = !playerEl || Boolean(playerEl.paused);
+      document.getElementById("playBtn").textContent = p ? "▶ ᴘʟᴀʏ" : "⏸ ᴘᴀᴜꜱᴇ";
+    }
+    function tryPlay(el){
+      if (!el || typeof el.play !== "function") return;
+      ensureFullSound(el);
+      try {
+        const res = el.play();
+        if (res && typeof res.then === "function") {
+          res.then(() => { ensureFullSound(el); unmuteBtn.style.display = "none"; updatePlayUI(); })
+             .catch(() => { unmuteBtn.style.display = "block"; updatePlayUI(); });
+        }
+      } catch(_){}
+    }
+    unmuteBtn.onclick = () => { if (playerEl) { ensureFullSound(playerEl); unmuteBtn.style.display = "none"; tryPlay(playerEl); } };
+
+    function syncAudioTracks(el = playerEl){
+      if (!el) return;
+      const api = getMoviApi(el);
+      let tracks = [];
+      if (activeEngine === "movi" && api && typeof api.getAudioTracks === "function") { try { tracks = api.getAudioTracks() || []; } catch(_){} }
+      else { try { tracks = el.audioTracks ? Array.from(el.audioTracks) : []; } catch(_){} }
+      audioSel.innerHTML = "";
+      if (!tracks.length) { audioSel.innerHTML = '<option value="">ᴅᴇꜰᴀᴜʟᴛ</option>'; audioSel.disabled = true; return; }
+      tracks.forEach((t, i) => {
+        const o = document.createElement("option");
+        o.value = activeEngine === "movi" && t.id !== undefined ? String(t.id) : String(i);
+        o.textContent = t.label || t.language || `Audio ${i + 1}`;
+        if (t.active || t.selected || t.enabled) o.selected = true;
+        audioSel.appendChild(o);
+      });
+      audioSel.disabled = tracks.length < 2;
+    }
+
+    function syncSubTracks(el = playerEl){
+      if (!el) return;
+      const api = getMoviApi(el);
+      let tracks = [];
+      if (activeEngine === "movi" && api && typeof api.getSubtitleTracks === "function") { try { tracks = api.getSubtitleTracks() || []; } catch(_){} }
+      else { try { tracks = el.textTracks ? Array.from(el.textTracks).filter(t => ["subtitles", "captions"].includes(t.kind)) : []; } catch(_){} }
+      subSel.innerHTML = '<option value="off">ᴏꜰꜰ</option>';
+      tracks.forEach((t, i) => {
+        const o = document.createElement("option");
+        o.value = activeEngine === "movi" && t.id !== undefined ? String(t.id) : String(i);
+        o.textContent = t.label || t.language || `Sub ${i + 1}`;
+        if (t.active || t.selected || t.mode === "showing") { o.selected = true; selectedSub = o.value; ccEnabled = true; }
+        subSel.appendChild(o);
+      });
+      if (localSubFile && !tracks.length) {
+        const o = document.createElement("option"); o.value = "local"; o.textContent = localSubFile.name; subSel.appendChild(o);
+      }
+      subSel.disabled = !tracks.length && !localSubFile;
+      if (selectedSub !== "off") subSel.value = selectedSub;
+      ccBtn.textContent = ccEnabled ? "💬 ᴄᴄ: ᴏɴ" : "💬 ᴄᴄ: ᴏꜰꜰ";
+      ccBtn.classList.toggle("on", ccEnabled);
+    }
+
+    audioSel.onchange = async () => {
+      if (!playerEl) return;
+      const val = audioSel.value;
+      if (activeEngine === "movi") {
+        const api = getMoviApi();
+        if (api && typeof api.selectAudioTrack === "function") {
+          try { await api.selectAudioTrack(Number.isFinite(Number(val)) ? Number(val) : val); toast("🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋ ꜱᴡɪᴛᴄʜᴇᴅ"); } catch(_){ toast("⚠️ ᴛʀᴀᴄᴋ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ"); }
+        }
+      } else if (playerEl.audioTracks) {
+        const idx = Number(val);
+        for (let i = 0; i < playerEl.audioTracks.length; i++) playerEl.audioTracks[i].enabled = i === idx;
+        toast("🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋ ꜱᴡɪᴛᴄʜᴇᴅ");
+      }
+    };
+
+    async function selectSub(val){
+      if (!playerEl) return;
+      selectedSub = val || "off"; ccEnabled = selectedSub !== "off";
+      if (activeEngine === "movi") {
+        const api = getMoviApi();
+        if (api && typeof api.selectSubtitleTrack === "function") {
+          const id = (selectedSub === "off" || selectedSub === "local") ? null : (Number.isFinite(Number(selectedSub)) ? Number(selectedSub) : selectedSub);
+          try { await api.selectSubtitleTrack(id); } catch(_){}
+        }
+      } else if (playerEl.textTracks) {
+        const idx = (selectedSub === "off" || selectedSub === "local") ? -1 : Number(selectedSub);
+        for (let i = 0; i < playerEl.textTracks.length; i++) {
+          const t = playerEl.textTracks[i];
+          if (["subtitles", "captions"].includes(t.kind)) t.mode = i === idx ? "showing" : "hidden";
+        }
+      }
+      subSel.value = selectedSub;
+      ccBtn.textContent = ccEnabled ? "💬 ᴄᴄ: ᴏɴ" : "💬 ᴄᴄ: ᴏꜰꜰ";
+      ccBtn.classList.toggle("on", ccEnabled);
+    }
+    subSel.onchange = () => selectSub(subSel.value);
+    ccBtn.onclick = () => {
+      if (ccEnabled) return selectSub("off");
+      const first = Array.from(subSel.options).find(o => o.value !== "off");
+      if (!first) return toast("ℹ️ ʟᴏᴀᴅ ᴀɴ .ꜱʀᴛ/.ᴠᴛᴛ ꜰɪʟᴇ");
+      selectSub(first.value);
+    };
+
+    function srtToVtt(srt){
+      const lines = String(srt || "").replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n");
+      const out = ["WEBVTT", ""];
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i];
+        if (/^\d+$/.test(ln.trim()) && i + 1 < lines.length && lines[i + 1].includes("-->")) continue;
+        out.push(ln.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2"));
+      }
+      return out.join("\n");
+    }
+    document.getElementById("subFile").onchange = async e => {
+      const f = e.target.files && e.target.files[0]; if (!f || !playerEl) return;
+      localSubFile = f;
+      try {
+        if (activeEngine === "movi" && typeof playerEl.addSubtitleFile === "function") {
+          await playerEl.addSubtitleFile(f);
+        } else {
+          const src = /\.srt$/i.test(f.name) ? new Blob([srtToVtt(await f.text())], { type: "text/vtt" }) : f;
+          const u = URL.createObjectURL(src); localSubUrls.push(u);
+          const tr = document.createElement("track"); tr.kind = "subtitles"; tr.label = f.name; tr.src = u; tr.default = true;
+          playerEl.appendChild(tr);
+          if (tr.track) tr.track.mode = "showing";
+        }
+        ccEnabled = true; selectedSub = "local"; syncSubTracks(); toast("📂 ꜱᴜʙᴛɪᴛʟᴇ ʟᴏᴀᴅᴇᴅ");
+      } catch(_) { toast("⚠️ ꜱᴜʙᴛɪᴛʟᴇ ᴇʀʀᴏʀ"); }
+      e.target.value = "";
+    };
+    function shiftSub(d){
+      subOffset = Math.round((subOffset + d) * 10) / 10;
+      document.getElementById("subSyncVal").textContent = (subOffset >= 0 ? "+" : "") + subOffset.toFixed(1) + "s";
+      if (playerEl && playerEl.textTracks) {
+        for (const t of Array.from(playerEl.textTracks)) if (t.cues) for (const c of Array.from(t.cues)) { try { c.startTime = Math.max(0, c.startTime + d); c.endTime = Math.max(0.1, c.endTime + d); } catch(_){} }
+      }
+    }
+    document.getElementById("subSyncM").onclick = () => shiftSub(-0.1);
+    document.getElementById("subSyncP").onclick = () => shiftSub(0.1);
+
+    async function mount(engine){
+      for (const u of localSubUrls) try { URL.revokeObjectURL(u); } catch(_){}
+      localSubUrls = [];
+      if (playerEl) { try { playerEl.pause && playerEl.pause(); } catch(_){} try { playerEl.remove(); } catch(_){} }
+      activeEngine = engine;
+      if (!isPlayable()) {
+        document.getElementById("ctrlCard").style.display = "none";
+        document.getElementById("extCard").style.display = "none";
+        stage.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:20px;text-align:center">📦 ꜰɪʟᴇ ʀᴇᴀᴅʏ — ᴜꜱᴇ ꜰᴀꜱᴛ ᴅᴏᴡɴʟᴏᴀᴅ ᴀʙᴏᴠᴇ.</div>';
+        return;
+      }
+      stage.classList.toggle("audio-mode", isAudioOnly());
+      if (engine === "movi") {
+        try { await customElements.whenDefined("movi-player"); } catch(_){}
+        if (!customElements.get("movi-player")) return mount("native");
+        const el = document.createElement("movi-player");
+        el.setAttribute("controls", ""); el.setAttribute("autoplay", ""); el.setAttribute("playsinline", "");
+        el.setAttribute("subtitlepicker", ""); el.setAttribute("preload", "auto");
+        el.muted = false; el.volume = 1.0;
+        stage.appendChild(el); playerEl = el; el.setAttribute("src", STREAM_URL);
+        ["loadedmetadata", "loadeddata", "trackschange", "audiotrackchange", "subtitletrackchange"].forEach(ev => el.addEventListener(ev, () => { ensureFullSound(el); syncAudioTracks(el); syncSubTracks(el); }));
+        el.addEventListener("error", () => mount("native"));
+        tryPlay(el); statusTxt.textContent = "ᴍᴏᴠɪ 206";
+        return;
+      }
+      const el = document.createElement(isAudioOnly() ? "audio" : "video");
+      el.controls = true; el.autoplay = true; el.muted = false; el.volume = 1.0; el.playsInline = true; el.preload = "auto"; el.src = STREAM_URL;
+      el.addEventListener("loadedmetadata", () => { ensureFullSound(el); syncAudioTracks(el); syncSubTracks(el); tryPlay(el); });
+      el.addEventListener("play", () => { ensureFullSound(el); updatePlayUI(); statusTxt.textContent = "ᴘʟᴀʏɪɴɢ"; });
+      el.addEventListener("pause", updatePlayUI);
+      el.addEventListener("volumechange", updateMuteUI);
+      el.addEventListener("error", () => { if (customElements.get("movi-player")) mount("movi"); });
+      stage.appendChild(el); playerEl = el; tryPlay(el); statusTxt.textContent = "ɴᴀᴛɪᴠᴇ 206";
+    }
+
+    document.getElementById("playBtn").onclick = () => { if (!playerEl) return; if (playerEl.paused) tryPlay(playerEl); else playerEl.pause(); updatePlayUI(); };
+    document.getElementById("m10Btn").onclick = () => { if (playerEl) playerEl.currentTime = Math.max(0, (playerEl.currentTime || 0) - 10); };
+    document.getElementById("p10Btn").onclick = () => { if (playerEl) playerEl.currentTime = (playerEl.currentTime || 0) + 10; };
+    document.getElementById("loopBtn").onclick = () => { if (!playerEl) return; playerEl.loop = !playerEl.loop; document.getElementById("loopBtn").classList.toggle("on", playerEl.loop); };
+    document.getElementById("muteBtn").onclick = () => { if (!playerEl) return; playerEl.muted = !playerEl.muted; if (!playerEl.muted) ensureFullSound(playerEl); updateMuteUI(); };
+    spdSel.onchange = () => { if (playerEl) playerEl.playbackRate = Number(spdSel.value) || 1; };
+    document.getElementById("pipBtn").onclick = async () => { try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else if (playerEl && playerEl.requestPictureInPicture) await playerEl.requestPictureInPicture(); } catch(_){} };
+    document.getElementById("fsBtn").onclick = () => { if (document.fullscreenElement) document.exitFullscreen().catch(()=>{}); else stage.requestFullscreen && stage.requestFullscreen().catch(()=>{}); };
+    document.getElementById("engBtn").onclick = () => mount(activeEngine === "native" ? "movi" : "native");
+    document.getElementById("copyBtn").onclick = async () => { try { await navigator.clipboard.writeText(STREAM_URL); toast("✅ ꜱᴛʀᴇᴀᴍ ᴜʀʟ ᴄᴏᴘɪᴇᴅ"); } catch(_){ toast(STREAM_URL); } };
+
+    const enc = encodeURIComponent(STREAM_URL), encTitle = encodeURIComponent(FILE_NAME), mime = isAudioOnly() ? "audio/*" : "video/*";
+    const isAndroid = /android/i.test(navigator.userAgent), isMac = /macintosh|mac os x/i.test(navigator.userAgent) && !/iphone|ipad|ipod/i.test(navigator.userAgent);
+    const m3uUrl = "data:audio/x-mpegurl;charset=utf-8," + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${FILE_NAME.replace(/[\r\n]/g, " ")}\n${STREAM_URL}\n`);
+    const players = [
+      ["1. ᴠʟᴄ ᴘʟᴀʏᴇʀ", isAndroid ? `intent:${STREAM_URL}#Intent;package=org.videolan.vlc;type=${mime};S.title=${encTitle};end` : "vlc://" + STREAM_URL],
+      ["2. ᴘʟᴀʏɪᴛ", `playit://playerv2/${isAudioOnly() ? "audio" : "video"}?url=${enc}&title=${encTitle}`],
+      ["3. ɴᴘʟᴀʏᴇʀ", "nplayer-" + STREAM_URL],
+      ["4. ꜱ ᴘʟᴀʏᴇʀ", isAndroid ? `intent:${STREAM_URL}#Intent;action=com.young.simple.player.playback_online;package=com.young.simple.player;type=${mime};S.title=${encTitle};end` : m3uUrl],
+      ["5. ɪɴꜰᴜꜱᴇ / ɪɪɴᴀ", isMac ? "iina://weblink?url=" + enc : "infuse://x-callback-url/play?url=" + enc],
+      ["6. ᴘᴏᴛᴘʟᴀʏᴇʀ", "potplayer://" + STREAM_URL],
+      ["7. ᴏᴜᴛᴘʟᴀʏᴇʀ", "outplayer://" + STREAM_URL],
+      ["8. ᴍ3ᴜ ᴘʟᴀʏʟɪꜱᴛ", m3uUrl]
+    ];
+    const box = document.getElementById("extPlayers");
+    players.forEach(([name, href]) => {
+      const a = document.createElement("a"); a.className = "pbtn"; a.href = href; a.textContent = name;
+      if (name.includes("ᴍ3ᴜ")) a.download = (FILE_NAME.replace(/[^a-z0-9._-]+/gi, "_").slice(0, 60) || "stream") + ".m3u";
+      box.appendChild(a);
+    });
+
+    mount(needsMovi() ? "movi" : "native");
   </script>
 </body>
 </html>

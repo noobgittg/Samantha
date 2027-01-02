@@ -56,24 +56,35 @@ RESTART_INTERVAL_SEC = 4 * 24 * 3600
 
 
 async def keep_alive_loop() -> None:
+    port = int(PORT or 8080)
+    urls = list(dict.fromkeys([u for u in (KEEP_ALIVE_URL, f"http://127.0.0.1:{port}/health") if u]))
     timeout = ClientTimeout(total=3.5)
+    inflight: dict[str, asyncio.Task] = {}
+
+    async def _ping(session: ClientSession, url: str) -> None:
+        try:
+            async with session.get(url) as resp:
+                await resp.read()
+        except Exception:
+            pass
+
     async with ClientSession(timeout=timeout) as session:
         while True:
             try:
-                async with session.get(KEEP_ALIVE_URL) as resp:
-                    if resp.status >= 500:
-                        logger.warning(f"⚠️ ᴋᴇᴇᴘ-ᴀʟɪᴠᴇ ᴡᴀʀɴ | ꜱᴛᴀᴛᴜꜱ={resp.status}")
+                for url in urls:
+                    t = inflight.get(url)
+                    if t and not t.done():
+                        continue
+                    inflight[url] = asyncio.create_task(_ping(session, url))
+                await asyncio.sleep(4)
+                inflight = {k: v for k, v in inflight.items() if not v.done()}
             except asyncio.CancelledError:
                 break
-            except Exception:
-                pass
-            await asyncio.sleep(4)
 
 
 async def auto_restart_loop(bot: "Bot") -> None:
     try:
         await asyncio.sleep(RESTART_INTERVAL_SEC)
-        logger.info("🔄 ꜱᴄʜᴇᴅᴜʟᴇᴅ 4-ᴅᴀʏ ʀᴇꜱᴛᴀʀᴛ ᴛʀɪɢɢᴇʀᴇᴅ")
         await bot.stop()
         os.execv(sys.executable, [sys.executable, *sys.argv])
     except asyncio.CancelledError:
@@ -83,13 +94,11 @@ async def auto_restart_loop(bot: "Bot") -> None:
 async def db_monitor() -> None:
     while True:
         try:
-            free_mb = await auto_switch_db()
-            active = "primary" if tempDict.get("indexDB") == DATABASE_URI else "secondary"
-            logger.info(f"📦 ᴅʙ ᴍᴏɴɪᴛᴏʀ | ᴀᴄᴛɪᴠᴇ={active} ꜰʀᴇᴇ_ᴍʙ={free_mb}")
+            await auto_switch_db()
         except asyncio.CancelledError:
             break
-        except Exception as e:
-            logger.error(f"❌ ᴅʙ ᴍᴏɴɪᴛᴏʀ ᴇʀʀᴏʀ | err={type(e).__name__}")
+        except Exception:
+            pass
         await asyncio.sleep(300)
 
 
@@ -116,8 +125,9 @@ class Bot(Client):
             b_users, b_chats = await db.get_banned()
             temp.BANNED_USERS = b_users
             temp.BANNED_CHATS = b_chats
-        except Exception as e:
-            logger.warning(f"⚠️ ʙᴀɴ ʟɪꜱᴛ ʟᴏᴀᴅ ꜰᴀʟʟʙᴀᴄᴋ | err={type(e).__name__}")
+        except Exception:
+            temp.BANNED_USERS = []
+            temp.BANNED_CHATS = []
 
         await super().start()
         me = await self.get_me()
@@ -129,9 +139,6 @@ class Bot(Client):
 
         register_bot_client(self, LOG_CHANNEL)
         set_bot_client(self)
-
-        logger.info(f"🚀 ʙᴏᴛ ꜱᴛᴀʀᴛᴇᴅ | ɴᴀᴍᴇ={me.first_name} ᴘʏʀᴏ={__version__} ʟᴀʏᴇʀ={layer}")
-        logger.info(LOG_STR)
 
         tz = pytz.timezone("Asia/Kolkata")
         now = datetime.now(tz)
@@ -148,11 +155,10 @@ class Bot(Client):
         self._bg_tasks.append(asyncio.create_task(db_monitor()))
         self._bg_tasks.append(asyncio.create_task(keep_alive_loop()))
         self._bg_tasks.append(asyncio.create_task(auto_restart_loop(self)))
-        self._web_runner = webserver.AppRunner(await bot_run(self))
+        self._web_runner = webserver.AppRunner(await bot_run(self), access_log=None)
         await self._web_runner.setup()
         web_port = int(PORT or 8080)
         await webserver.TCPSite(self._web_runner, "0.0.0.0", web_port).start()
-        logger.info(f"🔥 ᴡᴇʙ ꜱᴇʀᴠᴇʀ ʟɪᴠᴇ | ʜᴏꜱᴛ=0.0.0.0 ᴘᴏʀᴛ={web_port}")
 
     async def stop(self, *args):
         cancel_pending_deletes()
@@ -171,7 +177,6 @@ class Bot(Client):
         await close_http_sessions()
         await close_db_pool()
         await super().stop()
-        logger.info("🧹 ʙᴏᴛ ꜱᴛᴏᴘᴘᴇᴅ ᴄʟᴇᴀɴʟʏ")
 
     async def iter_messages(
         self,

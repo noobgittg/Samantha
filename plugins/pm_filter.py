@@ -3,6 +3,7 @@ import re
 import ast
 import math
 import random
+from typing import Optional
 import pyrogram
 lock = asyncio.Lock()
 
@@ -23,7 +24,48 @@ from database.gfilters_mdb import find_gfilter, get_gfilters, del_allg
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.ERROR)
 
-BUTTONS = {}
+from cachetools import TTLCache
+from plugins.core_cache import search_cache
+
+BUTTONS = TTLCache(maxsize=4096, ttl=1800)
+
+
+async def _safe_edit_or_caption(message, text: str, reply_markup: Optional[InlineKeyboardMarkup] = None, parse_mode=enums.ParseMode.HTML) -> bool:
+    if not message:
+        return False
+    is_media = bool(getattr(message, "photo", None) or getattr(message, "video", None) or getattr(message, "animation", None) or getattr(message, "document", None))
+    try:
+        if is_media:
+            await message.edit_caption(caption=(text or "")[:1024], reply_markup=reply_markup, parse_mode=parse_mode)
+        else:
+            await message.edit_text(text=text, reply_markup=reply_markup, parse_mode=parse_mode, disable_web_page_preview=True)
+        return True
+    except MessageNotModified:
+        return True
+    except Exception:
+        if is_media:
+            try:
+                await message.reply_text(text=text, reply_markup=reply_markup, parse_mode=parse_mode, disable_web_page_preview=True)
+                return True
+            except Exception:
+                return False
+        return False
+
+
+async def _safe_reply_media(message, media: str, caption: str, reply_markup: Optional[InlineKeyboardMarkup] = None):
+    safe_cap = (caption or "")[:1024]
+    low = str(media or "").strip().lower().split("?", 1)[0].split("#", 1)[0]
+    try:
+        if media:
+            if low.endswith((".mp4", ".m4v", ".mov", ".webm", ".mkv")):
+                return await message.reply_video(video=media, caption=safe_cap, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+            if low.endswith((".gif", ".tgs")):
+                return await message.reply_animation(animation=media, caption=safe_cap, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+            return await message.reply_photo(photo=media, caption=safe_cap, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+    except Exception:
+        pass
+    return await message.reply_text(text=caption, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML, disable_web_page_preview=True)
+
 
 def _build_refine_rows(userid: int):
     return [
@@ -40,25 +82,16 @@ def _build_refine_rows(userid: int):
         ],
     ]
 
-SPELL_CHECK = {}
+SPELL_CHECK = TTLCache(maxsize=2048, ttl=300)
 
-# simple in-memory cache for search results (no redis)
-SEARCH_CACHE = {}
-CACHE_TTL = 300  # seconds
 
 def get_cached_search(key: str):
-    import time
-    if key in SEARCH_CACHE:
-        data, timestamp = SEARCH_CACHE[key]
-        if time.time() - timestamp < CACHE_TTL:
-            return data
-        else:
-            del SEARCH_CACHE[key]
-    return None
+    return search_cache.get(key)
+
 
 def set_cached_search(key: str, data):
-    import time
-    SEARCH_CACHE[key] = (data, time.time())
+    search_cache[key] = data
+    return data
 
 @Client.on_message(filters.text & filters.incoming)
 async def give_filter(client, message):
@@ -172,7 +205,6 @@ async def next_page(bot, query):
     settings = await get_settings(query.message.chat.id)
     temp.SEND_ALL_TEMP[query.from_user.id] = files
     pre = 'filep' if settings['file_secure'] else 'file'
-    # button layout without shortlink
     if settings['button']:
         btn = [[InlineKeyboardButton(text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'{pre}#{file.file_id}')] for file in files]
     else:
@@ -181,10 +213,8 @@ async def next_page(bot, query):
             InlineKeyboardButton(text=f"{get_size(file.file_size)}", callback_data=f'{pre}#{file.file_id}')
         ] for file in files]
 
-    # info buttons without auto_delete
     btn.insert(0, [InlineKeyboardButton(f'ᴍᴏᴠɪᴇ', 'minfo'), InlineKeyboardButton(f'ꜱᴇʀɪᴇꜱ', 'sinfo')])
 
-    # pagination logic
     try:
         if settings['max_btn']:
             limit = 10
@@ -313,9 +343,7 @@ async def advantage_spoll_choker(bot, query):
         return await query.answer()
     if str(user).lstrip("-").isdigit() and int(user) != 0 and query.from_user.id != int(user) and str(id) != str(query.from_user.id):
         return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    movies = await get_poster(id, id=True)
-    movie = movies.get('title')
-    movie = re.sub(r"[:-]", " ", movie)
+    movie = re.sub(r"[:-]", " ", str(id or ""))
     movie = re.sub(r"\s+", " ", movie).strip()
     await query.answer(script.TOP_ALRT_MSG)
     files, offset, total_results = await get_search_results(movie, offset=0, filter=True)
@@ -324,11 +352,14 @@ async def advantage_spoll_choker(bot, query):
         await auto_ffilter(bot, query, k)
     else:
         reqstr1 = query.from_user.id if query.from_user else 0
-        reqstr = await bot.get_users(reqstr1)
-        if NO_RESULTS_MSG:
-            await bot.send_message(chat_id=LOG_CHANNEL, text=script.NORSLTS.format(reqstr.id, reqstr.mention, movie))
-        contact_admin_button = InlineKeyboardMarkup([[InlineKeyboardButton("🔰Cʟɪᴄᴋ ʜᴇʀᴇ & ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴀᴅᴍɪɴ🔰", url=f'https://t.me/NANDAN_REIGNS')]])
-        await query.message.edit(script.MVE_NT_FND, reply_markup=contact_admin_button)
+        try:
+            reqstr = await bot.get_users(reqstr1)
+            if NO_RESULTS_MSG and LOG_CHANNEL:
+                await bot.send_message(chat_id=LOG_CHANNEL, text=script.NORSLTS.format(reqstr.id, reqstr.mention, movie))
+        except Exception:
+            pass
+        contact_admin_button = InlineKeyboardMarkup([[InlineKeyboardButton("🔰Cʟɪᴄᴋ ʜᴇʀᴇ & ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴀᴅᴍɪɴ🔰", url='https://t.me/NANDAN_REIGNS')]])
+        await _safe_edit_or_caption(query.message, script.MVE_NT_FND, reply_markup=contact_admin_button)
 
 @Client.on_callback_query()
 async def cb_handler(client: Client, query: CallbackQuery):
@@ -502,7 +533,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                                                        file_size='' if size is None else size,
                                                        file_caption='' if f_caption is None else f_caption)
             except Exception as e:
-                logger.exception(e)
+                pass
             f_caption = f_caption
         if f_caption is None:
             f_caption = f"{files.file_name}"
@@ -579,7 +610,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                                                        file_size='' if size is None else size,
                                                        file_caption='' if f_caption is None else f_caption)
             except Exception as e:
-                logger.exception(e)
                 f_caption = f_caption
         if f_caption is None:
             f_caption = f"{title}"
@@ -623,7 +653,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                                                        file_size='' if size is None else size,
                                                        file_caption='' if f_caption is None else f_caption)
             except Exception as e:
-                logger.exception(e)
                 f_caption = f_caption
         if f_caption is None:
             f_caption = f"{title}"
@@ -652,7 +681,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧𝗼 𝗠𝗲 ❤️", callback_data="donate")
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.START_TXT.format(query.from_user.mention, temp.U_NAME, temp.B_NAME), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.START_TXT.format(query.from_user.mention, temp.U_NAME, temp.B_NAME), reply_markup=reply_markup)
         await query.answer(MSG_ALRT)
     elif query.data == "help":
         buttons = [[
@@ -668,45 +697,52 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('🔒 ᴄʟᴏꜱᴇ', callback_data="close_data")
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.HELP_TXT.format(query.from_user.mention), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.HELP_TXT.format(query.from_user.mention), reply_markup=reply_markup)
+        await query.answer()
 
     elif query.data == "donate":
         btn = [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start")]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto("https://envs.sh/uSl.jpg"))
         reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(text=script.DONATE_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.DONATE_TXT, reply_markup=reply_markup)
+        await query.answer()
 
     elif query.data == "about":
         buttons = [[InlineKeyboardButton('ʜᴏᴍᴇ', callback_data='start'), InlineKeyboardButton('ᴄʟᴏsᴇ', callback_data='close_data')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.ABOUT_TXT.format(temp.B_NAME), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.ABOUT_TXT.format(temp.B_NAME), reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "manuelfilter":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('ʙᴜᴛᴛᴏɴs', callback_data='button')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.MANUELFILTER_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.MANUELFILTER_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "button":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='manuelfilter')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.BUTTON_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.BUTTON_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "autofilter":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='help')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.AUTOFILTER_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.AUTOFILTER_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "coct":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='help')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.CONNECTION_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.CONNECTION_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "extra":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('ᴀᴅᴍɪɴ', callback_data='admin')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.EXTRAMOD_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.EXTRAMOD_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "admin":
         buttons = [[InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='extra')]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(text=script.ADMIN_TXT, reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.ADMIN_TXT, reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "stats":
         buttons = [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(buttons)
         totalp = await Media.count_documents()
         totalsec = await Media2.count_documents()
@@ -718,11 +754,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
         stats2 = await clientDB2.command('dbStats')
         used_dbSize2 = (stats2['dataSize']/(1024*1024))+(stats2['indexSize']/(1024*1024))
         free_dbSize2 = 512-used_dbSize2
-        await query.message.edit_text(text=script.STATUS_TXT.format((int(totalp)+int(totalsec)), users, chats, totalp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2)), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.STATUS_TXT.format((int(totalp)+int(totalsec)), users, chats, totalp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2)), reply_markup=reply_markup)
+        await query.answer()
     elif query.data == "rfrsh":
         await query.answer("Fetching MongoDb DataBase")
         buttons = [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(buttons)
         totalp = await Media.count_documents()
         totalsec = await Media2.count_documents()
@@ -734,7 +770,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         stats2 = await clientDB2.command('dbStats')
         used_dbSize2 = (stats2['dataSize']/(1024*1024))+(stats2['indexSize']/(1024*1024))
         free_dbSize2 = 512-used_dbSize2
-        await query.message.edit_text(text=script.STATUS_TXT.format((int(totalp)+int(totalsec)), users, chats, totalp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2)), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.STATUS_TXT.format((int(totalp)+int(totalsec)), users, chats, totalp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2)), reply_markup=reply_markup)
 
     elif query.data.startswith("send_fall"):
         temp_var, ident, offset, userid = query.data.split("#")
@@ -767,12 +803,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     if not result.deleted_count:
                         result = await Media2.collection.delete_one({'_id': file_ids})
                     if result.deleted_count:
-                        logger.info(f'Fɪʟᴇ Fᴏᴜɴᴅ ғᴏʀ ʏᴏᴜʀ ᴏ̨ᴜᴇʀʏ {keyword}! Sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {file_name} ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ.')
                         deleted += 1
                         if deleted % 20 == 0:
                             await query.message.edit_text(f"<b>Pʀᴏᴄᴇss sᴛᴀʀᴛᴇᴅ ғᴏʀ ᴅᴇʟᴇᴛɪɴɢ ғɪʟᴇs ғʀᴏᴍ DB. Sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ғɪʟᴇs ғʀᴏᴍ DB ғᴏʀ ʏᴏᴜʀ ᴏ̨ᴜᴇʀʏ {keyword} !\n\nPʟᴇᴀsᴇ ᴡᴀɪᴛ...</b>")
             except Exception as e:
-                logger.exception(e)
                 await query.message.edit_text(f'Eʀʀᴏʀ: {e}')
             else:
                 await query.message.edit_text(f"<b>Pʀᴏᴄᴇss Cᴏᴍᴘʟᴇᴛᴇᴅ ғᴏʀ ғɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nSᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ғɪʟᴇs ғʀᴏᴍ DB ғᴏʀ ʏᴏᴜʀ ᴏ̨ᴜᴇʀʏ {keyword}.</b>")
@@ -791,7 +825,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 [InlineKeyboardButton('Fɪʟᴛᴇʀ Bᴜᴛᴛᴏɴ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}'), InlineKeyboardButton('Sɪɴɢʟᴇ' if settings["button"] else 'Dᴏᴜʙʟᴇ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Fɪʟᴇ Sᴇɴᴅ Mᴏᴅᴇ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}'), InlineKeyboardButton('Mᴀɴᴜᴀʟ Sᴛᴀʀᴛ' if settings["botpm"] else 'Aᴜᴛᴏ Sᴇɴᴅ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Pʀᴏᴛᴇᴄᴛ Cᴏɴᴛᴇɴᴛ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["file_secure"] else '✘ Oғғ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}')],
-                [InlineKeyboardButton('Iᴍᴅʙ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["imdb"] else '✘ Oғғ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Sᴘᴇʟʟ Cʜᴇᴄᴋ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["spell_check"] else '✘ Oғғ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Wᴇʟᴄᴏᴍᴇ Msɢ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["welcome"] else '✘ Oғғ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}'), InlineKeyboardButton('10 Mɪɴs' if settings["auto_delete"] else '✘ Oғғ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}')],
@@ -821,7 +854,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 [InlineKeyboardButton('Fɪʟᴛᴇʀ Bᴜᴛᴛᴏɴ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}'), InlineKeyboardButton('Sɪɴɢʟᴇ' if settings["button"] else 'Dᴏᴜʙʟᴇ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Fɪʟᴇ Sᴇɴᴅ Mᴏᴅᴇ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}'), InlineKeyboardButton('Mᴀɴᴜᴀʟ Sᴛᴀʀᴛ' if settings["botpm"] else 'Aᴜᴛᴏ Sᴇɴᴅ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Pʀᴏᴛᴇᴄᴛ Cᴏɴᴛᴇɴᴛ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["file_secure"] else '✘ Oғғ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}')],
-                [InlineKeyboardButton('Iᴍᴅʙ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["imdb"] else '✘ Oғғ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Sᴘᴇʟʟ Cʜᴇᴄᴋ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["spell_check"] else '✘ Oғғ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Wᴇʟᴄᴏᴍᴇ Msɢ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["welcome"] else '✘ Oғғ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}'), InlineKeyboardButton('10 Mɪɴs' if settings["auto_delete"] else '✘ Oғғ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}')],
@@ -929,18 +961,18 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data == "sinfo":
         await query.answer(text=script.SINFO, show_alert=True)
     elif query.data == "esp":
-        await query.answer(text=script.ENG_SPELL, show_alert="true")
+        await query.answer(text=script.ENG_SPELL, show_alert=True)
     elif query.data == "msp":
-        await query.answer(text=script.MAL_SPELL, show_alert="true")
+        await query.answer(text=script.MAL_SPELL, show_alert=True)
     elif query.data == "hsp":
-        await query.answer(text=script.HIN_SPELL, show_alert="true")
+        await query.answer(text=script.HIN_SPELL, show_alert=True)
     elif query.data == "tsp":
-        await query.answer(text=script.TAM_SPELL, show_alert="true")
+        await query.answer(text=script.TAM_SPELL, show_alert=True)
     elif query.data == "owner_info":
         btn = [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="t.me/creatorbeatz")]]
-        await client.edit_message_media(query.message.chat.id, query.message.id, InputMediaPhoto((random.choice(PICS) if PICS else NOR_IMG)))
         reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(text=(script.OWNER_INFO), reply_markup=reply_markup, parse_mode=enums.ParseMode.HTML)
+        await _safe_edit_or_caption(query.message, script.OWNER_INFO, reply_markup=reply_markup)
+        await query.answer()
     elif query.data.startswith("setgs"):
         ident, set_type, status, grp_id = query.data.split("#")
         grpid = await active_connection(str(query.from_user.id))
@@ -948,7 +980,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             return await query.answer(text=f"Hᴇʏ {query.from_user.first_name}, Yᴏᴜ ᴄᴀɴ'ᴛ ᴄʜᴀɴɢᴇ sʜᴏʀᴛʟɪɴᴋ sᴇᴛᴛɪɴɢs ғᴏʀ ʏᴏᴜʀ ɢʀᴏᴜᴘ !\n\nIᴛ's ᴀɴ ᴀᴅᴍɪɴ ᴏɴʟʏ sᴇᴛᴛɪɴɢ !", show_alert=True)
         target_gid = int(grp_id) if str(grp_id).lstrip('-').isdigit() else grpid
         if str(grp_id) != str(grpid) and query.from_user.id not in ADMINS:
-            await query.message.edit("Yᴏᴜʀ Aᴄᴛɪᴠᴇ Cᴏɴɴᴇᴄᴛɪᴏɴ Hᴀs Bᴇᴇɴ Cʜᴀɴɢᴇᴅ. Gᴏ Tᴏ /connections ᴀɴᴅ ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ᴀᴄᴛɪᴠᴇ ᴄᴏɴɴᴇᴄᴛɪᴏɴ.")
+            await _safe_edit_or_caption(query.message, "Yᴏᴜʀ Aᴄᴛɪᴠᴇ Cᴏɴɴᴇᴄᴛɪᴏɴ Hᴀs Bᴇᴇɴ Cʜᴀɴɢᴇᴅ. Gᴏ Tᴏ /connections ᴀɴᴅ ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ᴀᴄᴛɪᴠᴇ ᴄᴏɴɴᴇᴄᴛɪᴏɴ.")
             return await query.answer(MSG_ALRT)
         if status == "True":
             await save_group_settings(target_gid, set_type, False)
@@ -960,7 +992,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 [InlineKeyboardButton('Fɪʟᴛᴇʀ Bᴜᴛᴛᴏɴ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}'), InlineKeyboardButton('Sɪɴɢʟᴇ' if settings["button"] else 'Dᴏᴜʙʟᴇ', callback_data=f'setgs#button#{settings["button"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Fɪʟᴇ Sᴇɴᴅ Mᴏᴅᴇ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}'), InlineKeyboardButton('Mᴀɴᴜᴀʟ Sᴛᴀʀᴛ' if settings["botpm"] else 'Aᴜᴛᴏ Sᴇɴᴅ', callback_data=f'setgs#botpm#{settings["botpm"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Pʀᴏᴛᴇᴄᴛ Cᴏɴᴛᴇɴᴛ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["file_secure"] else '✘ Oғғ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{str(grp_id)}')],
-                [InlineKeyboardButton('Iᴍᴅʙ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["imdb"] else '✘ Oғғ', callback_data=f'setgs#imdb#{settings["imdb"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Sᴘᴇʟʟ Cʜᴇᴄᴋ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["spell_check"] else '✘ Oғғ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Wᴇʟᴄᴏᴍᴇ Msɢ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["welcome"] else '✘ Oғғ', callback_data=f'setgs#welcome#{settings["welcome"]}#{str(grp_id)}')],
                 [InlineKeyboardButton('Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}'), InlineKeyboardButton('10 Mɪɴs' if settings["auto_delete"] else '✘ Oғғ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{str(grp_id)}')],
@@ -969,31 +1000,38 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 [InlineKeyboardButton('SʜᴏʀᴛLɪɴᴋ', callback_data=f'setgs#is_shortlink#{settings["is_shortlink"]}#{str(grp_id)}'), InlineKeyboardButton('✔ Oɴ' if settings["is_shortlink"] else '✘ Oғғ', callback_data=f'setgs#is_shortlink#{settings["is_shortlink"]}#{str(grp_id)}')]
             ]
             reply_markup = InlineKeyboardMarkup(buttons)
-            await query.message.edit_reply_markup(reply_markup)
-    await query.answer(MSG_ALRT)
+            try:
+                await query.message.edit_reply_markup(reply_markup)
+            except MessageNotModified:
+                pass
+        await query.answer(MSG_ALRT)
 
 async def auto_ffilter(client, msg, spoll=False):
-    reqstr1 = msg.from_user.id if msg.from_user else 0
-    reqstr = await client.get_users(reqstr1)
     if not spoll:
         message = msg
         settings = await get_settings(message.chat.id)
         if getattr(message, "forward_date", None) or (message.text and (message.text.startswith(("/", "!", ".", ",")) or re.match(r"^[\U0001F300-\U0010FFFF]", message.text) or re.search(r"(?:https?://|www\.|t\.me/|telegram\.dog/)\S+|@[a-zA-Z0-9_]{5,32}\b", message.text))):
-            await message.delete()
+            try:
+                await message.delete()
+            except Exception:
+                pass
             return
-        if len(message.text) < 100:
-            search = message.text
-            files, offset, total_results = await get_search_results(search, offset=0, filter=True)
-            if not files:
-                return
-        else:
+        if not message.text or len(message.text) >= 100:
+            return
+        search = message.text.strip()
+        files, offset, total_results = await get_search_results(search, offset=0, filter=True)
+        if not files:
+            if settings.get("spell_check"):
+                await advantage_spell_chok(client, message)
             return
     else:
-        message = msg.message.reply_to_message
+        message = msg.message.reply_to_message or msg.message
         search, files, offset, total_results = spoll
         settings = await get_settings(message.chat.id)
-    temp.SEND_ALL_TEMP[message.from_user.id] = files
-    temp.KEYWORD[message.from_user.id] = search
+    uid = message.from_user.id if message.from_user else 0
+    mention = message.from_user.mention if message.from_user else "Friend"
+    temp.SEND_ALL_TEMP[uid] = files
+    temp.KEYWORD[uid] = search
     pre = 'filep' if settings['file_secure'] else 'file'
     if settings['button']:
         btn = [[InlineKeyboardButton(text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'{pre}#{file.file_id}')] for file in files]
@@ -1003,106 +1041,43 @@ async def auto_ffilter(client, msg, spoll=False):
             InlineKeyboardButton(text=f"{get_size(file.file_size)}", callback_data=f'{pre}#{file.file_id}')
         ] for file in files]
 
-    btn.insert(0, [InlineKeyboardButton(f'ᴍᴏᴠɪᴇ', 'minfo'), InlineKeyboardButton(f'ꜱᴇʀɪᴇꜱ', 'sinfo')])
-    for _r in reversed(_build_refine_rows(message.from_user.id)):
+    btn.insert(0, [InlineKeyboardButton('ᴍᴏᴠɪᴇ', 'minfo'), InlineKeyboardButton('ꜱᴇʀɪᴇꜱ', 'sinfo')])
+    for _r in reversed(_build_refine_rows(uid)):
         btn.insert(0, _r)
-    btn.insert(0, [InlineKeyboardButton("! Sᴇɴᴅ Aʟʟ Tᴏ PM !", callback_data=f"send_fall#{pre}#{0}#{message.from_user.id}")])
+    btn.insert(0, [InlineKeyboardButton("! Sᴇɴᴅ Aʟʟ Tᴏ PM !", callback_data=f"send_fall#{pre}#{0}#{uid}")])
 
     if offset != "":
         key = f"{message.chat.id}-{message.id}"
         BUTTONS[key] = search
-        req = message.from_user.id if message.from_user else 0
         try:
             limit = 10 if settings['max_btn'] else int(MAX_B_TN)
-            total_pages = math.ceil(int(total_results) / limit)
-            btn.append([InlineKeyboardButton("𝐏𝐀𝐆𝐄", callback_data="pages"), InlineKeyboardButton(text=f"1/{total_pages}", callback_data="pages"), InlineKeyboardButton(text="𝐍𝐄𝐗𝐓 ➪", callback_data=f"next_{req}_{key}_{offset}")])
         except KeyError:
             await save_group_settings(message.chat.id, 'max_btn', True)
             limit = 10
-            total_pages = math.ceil(int(total_results) / limit)
-            btn.append([InlineKeyboardButton("𝐏𝐀𝐆𝐄", callback_data="pages"), InlineKeyboardButton(text=f"1/{total_pages}", callback_data="pages"), InlineKeyboardButton(text="𝐍𝐄𝐗𝐓 ➪", callback_data=f"next_{req}_{key}_{offset}")])
+        total_pages = math.ceil(int(total_results) / limit)
+        btn.append([InlineKeyboardButton("𝐏𝐀𝐆𝐄", callback_data="pages"), InlineKeyboardButton(text=f"1/{total_pages}", callback_data="pages"), InlineKeyboardButton(text="𝐍𝐄𝐗𝐓 ➪", callback_data=f"next_{uid}_{key}_{offset}")])
     else:
         btn.append([InlineKeyboardButton(text="1/1", callback_data="pages")])
 
-    cap = f"<b>Hᴇʏ {message.from_user.mention}, Hᴇʀᴇ ɪs Wʜᴀᴛ I Fᴏᴜɴᴅ Iɴ Mʏ Dᴀᴛᴀʙᴀsᴇ Fᴏʀ Yᴏᴜʀ Qᴜᴇʀʏ {search}.</b>"
-    await message.reply_photo(photo=(random.choice(PICS) if PICS else NOR_IMG), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+    cap = f"<b>Hᴇʏ {mention}, Hᴇʀᴇ ɪs Wʜᴀᴛ I Fᴏᴜɴᴅ Iɴ Mʏ Dᴀᴛᴀʙᴀsᴇ Fᴏʀ Yᴏᴜʀ Qᴜᴇʀʏ {search}.</b>"
+    await _safe_reply_media(message, (random.choice(PICS) if PICS else NOR_IMG), cap, InlineKeyboardMarkup(btn))
 
     if spoll:
-        await msg.message.delete()
+        try:
+            await msg.message.delete()
+        except Exception:
+            pass
 
 async def advantage_spell_chok(client, message):
-    mv_id = message.id
-    search = message.text
-    chat_id = message.chat.id
-    settings = await get_settings(chat_id)
-    query = re.sub(r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|br((o|u)h?)*|^h(e|a)?(l)*(o)*|mal(ayalam)?|t(h)?amil|file|that|find|und(o)*|kit(t(i|y)?)?o(w)?|thar(u)?(o)*w?|kittum(o)*|aya(k)*(um(o)*)?|full\smovie|any(one)|with\ssubtitle(s)?)", "", message.text, flags=re.IGNORECASE)
-    query = query.strip() + " movie"
-    try:
-        movies = await get_poster(search, bulk=True)
-    except:
-        await message.reply(script.I_CUDNT.format(message.from_user.mention))
-        try:
-            await message.delete()
-        except:
-            pass
+    search = (message.text or "").strip()
+    if not search:
         return
-    if not movies:
-        google = search.replace(" ", "+")
-        button = [[InlineKeyboardButton("🔍 ᴄʜᴇᴄᴋ sᴘᴇʟʟɪɴɢ ᴏɴ ɢᴏᴏɢʟᴇ 🔍", url=f"https://www.google.com/search?q={google}")]]
-        await message.reply_text(text=script.I_CUDNT.format(search), reply_markup=InlineKeyboardMarkup(button))
-        try:
-            await message.delete()
-        except:
-            pass
-        return
-    user = message.from_user.id if message.from_user else 0
-    buttons = [[InlineKeyboardButton(text=movie.get('title'), callback_data=f"spol#{movie.movieID}#{user}")] for movie in movies]
-    buttons.append([InlineKeyboardButton(text="🚫 ᴄʟᴏsᴇ 🚫", callback_data='close_data')])
-    await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons), reply_to_message_id=message.id)
-    try:
-        await message.delete()
-    except:
-        pass
+    google = search.replace(" ", "+")
+    button = [[InlineKeyboardButton("🔍 ᴄʜᴇᴄᴋ sᴘᴇʟʟɪɴɢ ᴏɴ ɢᴏᴏɢʟᴇ 🔍", url=f"https://www.google.com/search?q={google}")]]
+    await _safe_reply_media(message, SPELL_IMG, script.I_CUD_NT.format(search), InlineKeyboardMarkup(button))
 
 async def advantage_spel(client, msg):
-    mv_id = msg.id
-    mv_rqst = msg.text
-    reqstr1 = msg.from_user.id if msg.from_user else 0
-    reqstr = await client.get_users(reqstr1)
-
-    query = re.sub(r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|br((o|u)h?)*|^h(e|a)?(l)*(o)*|mal(ayalam)?|t(h)?amil|file|that|find|und(o)*|kit(t(i|y)?)?o(w)?|thar(u)?(o)*w?|kittum(o)*|aya(k)*(um(o)*)?|full\smovie|any(one)|with\ssubtitle(s)?)", "", msg.text, flags=re.IGNORECASE).strip() + " movie"
-
-    fast_msg = await msg.reply_text("🔍 Searching, please wait...")
-
-    async def process():
-        try:
-            movies = await get_poster(mv_rqst, bulk=True)
-        except Exception as e:
-            logger.exception(e)
-            reqst_gle = mv_rqst.replace(" ", "+")
-            button = [[InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}")]]
-            if NO_RESULTS_MSG:
-                await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-            await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
-            await fast_msg.delete()
-            return
-
-        if not movies:
-            reqst_gle = mv_rqst.replace(" ", "+")
-            button = [[InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}")]]
-            if NO_RESULTS_MSG:
-                await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-            await msg.reply_photo(photo=SPELL_IMG, caption=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
-            await fast_msg.delete()
-            return
-
-        btn = [[InlineKeyboardButton(text=f"{m.get('title')} ({m.get('year')})" if m.get('year') else str(m.get('title')), callback_data=f"spol#{m.movieID}#{reqstr1}")] for m in movies[:8]]
-        btn.append([InlineKeyboardButton("❌ Close", callback_data=f'spol#{reqstr1}#close_spellcheck')])
-
-        await msg.reply_photo(photo=SPELL_IMG, caption=script.CUDNT_FND.format(mv_rqst), reply_markup=InlineKeyboardMarkup(btn))
-        await fast_msg.delete()
-
-    asyncio.create_task(process())
+    await advantage_spell_chok(client, msg)
 
 async def manual_filters(client, message, text=False):
     settings = await get_settings(message.chat.id)
@@ -1130,7 +1105,7 @@ async def manual_filters(client, message, text=False):
                         button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                         return await message.reply_cached_media(fileid, caption=reply_text or "", reply_markup=InlineKeyboardMarkup(button), reply_to_message_id=reply_id)
                 except Exception as e:
-                    logger.exception(e)
+                    pass
                 break
     else:
         return False
@@ -1161,7 +1136,7 @@ async def global_filters(client, message, text=False):
                         button = ast.literal_eval(btn) if isinstance(btn, str) else btn
                         return await message.reply_cached_media(fileid, caption=reply_text or "", reply_markup=InlineKeyboardMarkup(button), reply_to_message_id=reply_id)
                 except Exception as e:
-                    logger.exception(e)
+                    pass
                 break
     else:
         return False

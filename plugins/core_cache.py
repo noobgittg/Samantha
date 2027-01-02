@@ -15,13 +15,13 @@ from typing import Any, Dict, Optional, Tuple
 
 try:
     import aiohttp
-except ImportError:  # pragma: no cover
-    aiohttp = None  # type: ignore
+except ImportError:
+    aiohttp = None
 
 try:
     from cachetools import TTLCache
-except ImportError:  # pragma: no cover
-    class TTLCache(OrderedDict):  # type: ignore
+except ImportError:
+    class TTLCache(OrderedDict):
         """Minimal TTL-evicting OrderedDict fallback when cachetools is absent."""
 
         def __init__(self, maxsize: int = 1024, ttl: float = 300.0):
@@ -83,9 +83,6 @@ logger = logging.getLogger(__name__)
 
 _MISS = object()
 
-# ---------------------------------------------------------------------------
-# Multi-layer TTL caches
-# ---------------------------------------------------------------------------
 _DEFAULT_TTL = max(30, int(CACHE_TIME or 300))
 
 admin_settings_cache: TTLCache = TTLCache(maxsize=64, ttl=300)
@@ -93,7 +90,6 @@ group_settings_cache: TTLCache = TTLCache(maxsize=2048, ttl=300)
 owner_admins_cache: TTLCache = TTLCache(maxsize=32, ttl=300)
 file_meta_cache: TTLCache = TTLCache(maxsize=10000, ttl=600)
 search_cache: TTLCache = TTLCache(maxsize=4096, ttl=_DEFAULT_TTL)
-imdb_cache: TTLCache = TTLCache(maxsize=2048, ttl=3600)
 filter_cache: TTLCache = TTLCache(maxsize=4096, ttl=300)
 gfilter_cache: TTLCache = TTLCache(maxsize=2048, ttl=300)
 connection_cache: TTLCache = TTLCache(maxsize=4096, ttl=300)
@@ -108,7 +104,6 @@ _ALL_CACHES: Dict[str, TTLCache] = {
     "owner_admins": owner_admins_cache,
     "file_meta": file_meta_cache,
     "search": search_cache,
-    "imdb": imdb_cache,
     "filter": filter_cache,
     "gfilter": gfilter_cache,
     "connection": connection_cache,
@@ -156,9 +151,6 @@ def cache_set(cache_obj: TTLCache, key: Any, value: Any) -> Any:
     return value
 
 
-# ---------------------------------------------------------------------------
-# Pure LRU-cached helpers
-# ---------------------------------------------------------------------------
 @lru_cache(maxsize=4096)
 def build_search_pattern(query: str) -> str:
     q = (query or "").strip()
@@ -209,9 +201,6 @@ def guess_mime_type(file_name: str, fallback: str = "application/octet-stream") 
     return guessed or fallback
 
 
-# ---------------------------------------------------------------------------
-# Typed layer accessors & instant invalidation
-# ---------------------------------------------------------------------------
 def is_miss(value: Any) -> bool:
     return value is _MISS
 
@@ -314,19 +303,6 @@ def invalidate_file_cache(file_id: Optional[str] = None) -> None:
     _record_invalidation("search")
     _record_invalidation("html_page")
     _record_invalidation("db_stats")
-
-
-def get_cached_imdb(cache_key: str) -> Any:
-    return cache_get(imdb_cache, cache_key, "imdb")
-
-
-def set_cached_imdb(cache_key: str, data: Any) -> Any:
-    return cache_set(imdb_cache, cache_key, data)
-
-
-def invalidate_imdb_cache() -> None:
-    imdb_cache.clear()
-    _record_invalidation("imdb")
 
 
 def get_cached_filter(cache_key: str) -> Any:
@@ -457,9 +433,6 @@ def get_cache_stats() -> Dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Shared singleton aiohttp.ClientSession with pooled TCPConnector
-# ---------------------------------------------------------------------------
 _http_session: Optional[Any] = None
 _http_session_loop: Optional[asyncio.AbstractEventLoop] = None
 _http_lock: Optional[asyncio.Lock] = None
@@ -468,7 +441,7 @@ _http_lock_loop: Optional[asyncio.AbstractEventLoop] = None
 
 async def get_http_session() -> "aiohttp.ClientSession":
     global _http_session, _http_session_loop, _http_lock, _http_lock_loop
-    if aiohttp is None:  # pragma: no cover
+    if aiohttp is None:
         raise RuntimeError("aiohttp is required for HTTP operations")
 
     loop = asyncio.get_running_loop()
@@ -514,6 +487,6 @@ async def close_http_session() -> None:
         try:
             await _http_session.close()
         except Exception as exc:
-            logger.warning("Error closing shared HTTP session: %s", exc)
+            pass
     _http_session = None
     _http_session_loop = None

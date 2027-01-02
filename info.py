@@ -3,7 +3,6 @@ import re
 from os import environ
 from Script import script
 
-# Pre-create an event loop on MainThread before any Pyrogram import (avoids Python 3.12 DeprecationWarning)
 try:
     asyncio.get_running_loop()
 except RuntimeError:
@@ -49,13 +48,11 @@ def _normalize_base_url(*candidates):
     return ""
 
 
-# Bot information
 SESSION = environ.get('SESSION', 'Media_search')
 API_ID = int(environ.get('API_ID') or 0)
 API_HASH = environ.get('API_HASH', '')
 BOT_TOKEN = environ.get('BOT_TOKEN', '')
 
-# Bot settings
 CACHE_TIME = int(environ.get('CACHE_TIME') or 300)
 USE_CAPTION_FILTER = is_enabled((environ.get('USE_CAPTION_FILTER', 'True')), True)
 
@@ -64,7 +61,6 @@ NOR_IMG = environ.get("NOR_IMG", "https://telegra.ph/file/46443096bc6895c74a716.
 MELCOW_VID = environ.get("MELCOW_VID", "https://telegra.ph/file/451f038b4e7c2ddd10dc0.mp4")
 SPELL_IMG = environ.get("SPELL_IMG", "https://telegra.ph/file/5e2d4418525832bc9a1b9.jpg")
 
-# Admins, Channels & Users
 support_chat_id = environ.get('SUPPORT_CHAT_ID')
 SUPPORT_CHAT_ID = int(support_chat_id) if support_chat_id and (id_pattern.search(support_chat_id) or support_chat_id.lstrip('-').isdigit()) else None
 
@@ -93,13 +89,11 @@ reqst_channel = environ.get('REQST_CHANNEL_ID')
 REQST_CHANNEL = int(reqst_channel) if reqst_channel and (id_pattern.search(reqst_channel) or reqst_channel.lstrip('-').isdigit()) else None
 NO_RESULTS_MSG = is_enabled((environ.get("NO_RESULTS_MSG", 'False')), False)
 
-# MongoDB information
 SECONDDB_URI = environ.get('SECONDDB_URI', "")
 DATABASE_URI = environ.get('DATABASE_URI', "")
 DATABASE_NAME = environ.get('DATABASE_NAME', "Cluster0")
 COLLECTION_NAME = environ.get('COLLECTION_NAME', 'SilentXBotz_files')
 
-# Web & Stream Settings
 BASE_URL = _normalize_base_url(
     environ.get("BASE_URL"),
     environ.get("URL"),
@@ -113,7 +107,6 @@ try:
 except ValueError:
     WATCH_CHUNK_KB = 512
 
-# Others
 IS_VERIFY = is_enabled((environ.get('IS_VERIFY', 'False')), False)
 HOW_TO_VERIFY = environ.get('HOW_TO_VERIFY', "https://t.me/c/1845700490/3")
 VERIFY2_URL = environ.get('VERIFY2_URL', "mdisklink.link")

@@ -13,13 +13,13 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple, Ty
 
 try:
     import aiohttp
-except ImportError:  # pragma: no cover - test/minimal env fallback
-    aiohttp = None  # type: ignore
+except ImportError:
+    aiohttp = None
 
 try:
     from cachetools import TTLCache
-except ImportError:  # pragma: no cover - test/minimal env fallback
-    class TTLCache(dict):  # type: ignore
+except ImportError:
+    class TTLCache(dict):
         """Minimal bounded TTLCache fallback when cachetools is unavailable."""
 
         def __init__(self, maxsize: int = 1024, ttl: float = 300.0):
@@ -89,7 +89,7 @@ try:
         PhotoInvalidDimensions,
         WebpageMediaEmpty,
     )
-except ImportError:  # pragma: no cover - test/minimal env fallback
+except ImportError:
     class RPCError(Exception):
         pass
 
@@ -157,26 +157,23 @@ logger = logging.getLogger("flood_shield")
 
 T = TypeVar("T")
 
-# ---------------------------------------------------------------------------
-# Tunable Guardrails
-# ---------------------------------------------------------------------------
-SHORT_WAIT_THRESHOLD = 20          # <= 20s: retry AT MOST ONCE; > 20s: abort & open breaker
+SHORT_WAIT_THRESHOLD = 20
 SHORT_WAIT_BUFFER_S = 0.25
 DEFAULT_PROGRESS_EDIT_INTERVAL = 2.0
 DEFAULT_HTTP_TIMEOUT_S = 10.0
 DEFAULT_HTTP_CACHE_TTL_S = 300.0
 
 DEFAULT_GLOBAL_CONCURRENCY = 20
-DEFAULT_GLOBAL_RATE = 24.0         # req/sec across all chats
+DEFAULT_GLOBAL_RATE = 24.0
 DEFAULT_GLOBAL_BURST = 28.0
-DEFAULT_GROUP_RATE = 0.4           # ~24 msgs/min sustained per group
+DEFAULT_GROUP_RATE = 0.4
 DEFAULT_GROUP_BURST = 5.0
-DEFAULT_PM_RATE = 1.5              # ~1.5 msgs/sec sustained per PM
+DEFAULT_PM_RATE = 1.5
 DEFAULT_PM_BURST = 5.0
 
-LOG_DIGEST_INTERVAL_S = 60.0       # minimum seconds between LOG_CHANNEL alerts
+LOG_DIGEST_INTERVAL_S = 60.0
 STORM_ESCALATION_WINDOW_S = 30.0
-STORM_ESCALATION_CHAT_COUNT = 3    # >= 3 distinct chats tripping >20s in 30s -> global breaker
+STORM_ESCALATION_CHAT_COUNT = 3
 
 
 class _ShieldSentinel:
@@ -241,9 +238,6 @@ class TokenBucket:
         return wait
 
 
-# ---------------------------------------------------------------------------
-# Process-Wide Breaker, Pacing, Dedup & HTTP Caches
-# ---------------------------------------------------------------------------
 _global_breaker_until: float = 0.0
 _chat_breakers: TTLCache = TTLCache(maxsize=8192, ttl=86400)
 _http_breakers: TTLCache = TTLCache(maxsize=2048, ttl=86400)
@@ -333,9 +327,6 @@ def _is_group_chat(chat_id: Any) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# Circuit-Breaker Controls
-# ---------------------------------------------------------------------------
 def open_breaker(
     chat_id: Any = None,
     wait_s: float = 60.0,
@@ -355,7 +346,6 @@ def open_breaker(
         prev = float(_chat_breakers.get(chat_key, 0.0) or 0.0)
         _chat_breakers[chat_key] = max(prev, until)
 
-        # Escalate to global breaker if >= 3 distinct chats hit long FloodWait in 30s
         _recent_long_waits[chat_key] = now
         cutoff = now - STORM_ESCALATION_WINDOW_S
         stale = [k for k, ts in _recent_long_waits.items() if ts < cutoff]
@@ -363,20 +353,7 @@ def open_breaker(
             _recent_long_waits.pop(k, None)
         if len(_recent_long_waits) >= STORM_ESCALATION_CHAT_COUNT:
             _global_breaker_until = max(_global_breaker_until, now + min(duration, 60.0))
-            logger.warning(
-                "⚡ FloodShield STORM ESCALATION: %d chats tripped within %.0fs — global cooldown %.0fs",
-                len(_recent_long_waits),
-                STORM_ESCALATION_WINDOW_S,
-                min(duration, 60.0),
-            )
 
-    logger.warning(
-        "🛡️ Circuit breaker OPEN [chat=%s global=%s wait=%.1fs reason=%s]",
-        chat_key if chat_key is not None else "GLOBAL",
-        bool(global_scope or chat_key is None),
-        duration,
-        reason,
-    )
     return until
 
 
@@ -417,12 +394,6 @@ def open_http_breaker(host: str, wait_s: float = 30.0, reason: str = "HTTP 429")
     host_key = (host or "default").lower()
     prev = float(_http_breakers.get(host_key, 0.0) or 0.0)
     _http_breakers[host_key] = max(prev, until)
-    logger.warning(
-        "🌐 HTTP breaker OPEN [host=%s wait=%.1fs reason=%s]",
-        host_key,
-        duration,
-        reason,
-    )
     return until
 
 
@@ -460,9 +431,6 @@ def reset_shield_state() -> None:
     _loop_states.clear()
 
 
-# ---------------------------------------------------------------------------
-# LOG_CHANNEL Digest (Rate-Limited, Never Floods LOG_CHANNEL)
-# ---------------------------------------------------------------------------
 async def _send_log_digest_safe(client: Any, log_channel: int, text: str) -> None:
     try:
         await client.send_message(
@@ -476,7 +444,7 @@ async def _send_log_digest_safe(client: Any, log_channel: int, text: str) -> Non
             w = _extract_wait_seconds(exc)
             open_breaker(log_channel, max(w, 60), reason="LOG_CHANNEL FloodWait")
         else:
-            logger.debug("LOG_CHANNEL digest skipped: %s", exc)
+            pass
 
 
 def emit_log_digest(op_name: str, chat_id: Any, wait_s: int) -> None:
@@ -517,9 +485,6 @@ def emit_log_digest(op_name: str, chat_id: Any, wait_s: int) -> None:
         pass
 
 
-# ---------------------------------------------------------------------------
-# Exception Inspection Helpers
-# ---------------------------------------------------------------------------
 def _is_err(exc: BaseException, cls: Type[BaseException], name: str) -> bool:
     return isinstance(exc, cls) or type(exc).__name__ == name
 
@@ -568,9 +533,6 @@ def _classify_telegram_error(exc: BaseException) -> Optional[str]:
     return None
 
 
-# ---------------------------------------------------------------------------
-# Core Telegram Guard (`tg_call` / `tg_call_ex`)
-# ---------------------------------------------------------------------------
 def _effective_edit_interval(
     op_name: str, dedup_key: Optional[str], min_interval: Optional[float], force: bool
 ) -> float:
@@ -620,7 +582,7 @@ async def _invoke_once(coro_factory: Callable[[], Awaitable[T]]) -> T:
     res = coro_factory()
     if inspect.isawaitable(res):
         return await res
-    return res  # type: ignore[return-value]
+    return res
 
 
 async def _tg_call_core(
@@ -639,7 +601,6 @@ async def _tg_call_core(
 ) -> ShieldOutcome:
     rem = breaker_remaining(chat_id)
     if rem > 0.0:
-        logger.debug("🛡️ Breaker active (%.1fs left) — aborted %s for %s", rem, op_name, chat_id)
         return ShieldOutcome(ok=False, value=fallback, reason="breaker_open", wait_s=math.ceil(rem))
 
     if dedup_key is not None:
@@ -693,13 +654,6 @@ async def _tg_call_core(
                 )
 
             sleep_s = max(0.0, float(wait_s)) + SHORT_WAIT_BUFFER_S
-            logger.warning(
-                "⏳ Short FloodWait %ds on %s (chat=%s) — sleeping %.2fs then retrying once",
-                wait_s,
-                op_name,
-                chat_id,
-                sleep_s,
-            )
             await asyncio.sleep(sleep_s)
 
             rem_retry = breaker_remaining(chat_id)
@@ -736,7 +690,6 @@ async def _tg_call_core(
                 if classified2 is not None:
                     if classified2 == "not_modified" and dedup_key is not None and payload_hash is not None:
                         _last_payload_hashes[dedup_key] = payload_hash
-                    logger.debug("tg_call retry %s handled (%s): %s", op_name, classified2, exc2)
                     return ShieldOutcome(ok=False, value=fallback, reason=classified2, error=exc2)
                 raise
 
@@ -745,9 +698,9 @@ async def _tg_call_core(
             if classified == "not_modified" and dedup_key is not None and payload_hash is not None:
                 _last_payload_hashes[dedup_key] = payload_hash
             if classified in ("rpc_error", "network_error"):
-                logger.warning("⚠️ tg_call %s (%s) [chat=%s]: %s", op_name, classified, chat_id, exc)
+                pass
             else:
-                logger.debug("tg_call %s handled (%s) [chat=%s]: %s", op_name, classified, chat_id, exc)
+                pass
             return ShieldOutcome(ok=False, value=fallback, reason=classified, error=exc)
 
         raise
@@ -817,9 +770,6 @@ async def tg_call_ex(
     return outcome
 
 
-# ---------------------------------------------------------------------------
-# Convenience Telegram Wrappers
-# ---------------------------------------------------------------------------
 def _client_from_obj(obj: Any) -> Any:
     cli = getattr(obj, "_client", None)
     if cli is not None:
@@ -906,7 +856,6 @@ async def safe_edit_text_ex(
         )
 
     if hasattr(target, "edit_message_text"):
-        # Client or CallbackQuery
         if hasattr(target, "message") and getattr(target, "message", None) is not None:
             msg = target.message
             chat_id = msg.chat.id if getattr(msg, "chat", None) else None
@@ -925,7 +874,6 @@ async def safe_edit_text_ex(
                 payload_hash=_compute_payload_hash(text_arg, kwargs.get("reply_markup"), kwargs.get("parse_mode")),
                 passthrough_errors=passthrough_errors,
             )
-        # Client.edit_message_text(chat_id, message_id, text, ...)
         register_bot_client(target)
         chat_id = args[0] if len(args) > 0 else kwargs.get("chat_id")
         msg_id = args[1] if len(args) > 1 else kwargs.get("message_id")
@@ -1426,9 +1374,6 @@ async def safe_get_chat_members_count(client: Any, chat_id: Any) -> int:
     return int(res or 0)
 
 
-# ---------------------------------------------------------------------------
-# General Singleflight + TTLCache Deduplicator (Search, IMDb, Metadata)
-# ---------------------------------------------------------------------------
 async def dedup_async(
     key: str,
     coro_factory: Callable[[], Awaitable[T]],
@@ -1476,9 +1421,6 @@ def invalidate_cache_prefix(prefix: str) -> None:
         _general_cache.pop(k, None)
 
 
-# ---------------------------------------------------------------------------
-# External HTTP API Guard (`http_get_text` / `http_get_json`)
-# ---------------------------------------------------------------------------
 def _parse_retry_after(header_val: Optional[str]) -> Optional[int]:
     if not header_val:
         return None
@@ -1519,7 +1461,7 @@ async def close_http_sessions() -> None:
             try:
                 await sess.close()
             except Exception as exc:
-                logger.debug("Error closing HTTP session: %s", exc)
+                pass
 
 
 async def _http_fetch_once(
@@ -1595,7 +1537,6 @@ async def _http_get_guarded(
 
     rem = http_breaker_remaining(host)
     if rem > 0.0:
-        logger.debug("🌐 HTTP breaker active (%.1fs left) — aborted %s", rem, host)
         return None
 
     loop_state = _get_loop_state()
@@ -1633,7 +1574,6 @@ async def _http_get_guarded(
                 ssl=ssl,
             )
         except client_errors as exc:
-            logger.warning("🌐 HTTP error [%s]: %s", host, exc)
             data = None
             status = 0
             retry_after = None
@@ -1645,12 +1585,6 @@ async def _http_get_guarded(
                 data = None
             else:
                 sleep_s = max(0.0, float(wait_s)) + SHORT_WAIT_BUFFER_S
-                logger.warning(
-                    "⏳ HTTP %d on %s — sleeping %.2fs then retrying once",
-                    status,
-                    host,
-                    sleep_s,
-                )
                 await asyncio.sleep(sleep_s)
                 if is_http_breaker_open(host):
                     data = None
@@ -1666,7 +1600,6 @@ async def _http_get_guarded(
                             ssl=ssl,
                         )
                     except client_errors as exc2:
-                        logger.warning("🌐 HTTP retry error [%s]: %s", host, exc2)
                         status2, retry_after2, data2 = 0, None, None
 
                     if status2 == 429 or (status2 == 503 and retry_after2 is not None):
@@ -1681,7 +1614,6 @@ async def _http_get_guarded(
                     else:
                         data = data2
         elif status >= 400:
-            logger.warning("🌐 HTTP %d [%s] — skipping", status, host)
             data = None
 
         if dedup and cache_ttl > 0.0 and data is not None:
@@ -1693,7 +1625,6 @@ async def _http_get_guarded(
     except BaseException as exc:
         if fut is not None and not fut.done():
             fut.set_result(None)
-        logger.warning("🌐 HTTP unexpected guard error [%s]: %s", host, exc)
         return None
     finally:
         if dedup:

@@ -11,7 +11,6 @@ from plugins.AI_Feature.Font import Fonts
 
 logger = logging.getLogger(__name__)
 
-# Pending FSM input prompts keyed by owner user_id -> (setting_key, panel_chat_id, panel_msg_id, expires_at)
 _PENDING_INPUTS: Dict[int, Tuple[str, int, int, float]] = {}
 _PROMPT_TTL_SEC = 180
 
@@ -195,7 +194,6 @@ def _render_edit_panel(key: str, cfg: Dict[str, Any]) -> Tuple[str, InlineKeyboa
 async def adminsettings_cmd(client: Client, message: Message):
     uid = message.from_user.id if message.from_user else None
     if not is_owner(uid):
-        logger.warning(f"🚫 ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ /adminsettings ɪɢɴᴏʀᴇᴅ | uid={uid}")
         return
     cfg = await db.get_admin_settings(force_refresh=True)
     text, markup = _render_main_panel(cfg)
@@ -206,14 +204,12 @@ async def adminsettings_cmd(client: Client, message: Message):
         disable_web_page_preview=True,
         quote=True,
     )
-    logger.info(f"⚙️ /adminsettings ᴏᴘᴇɴᴇᴅ | uid={uid}")
 
 
 @Client.on_callback_query(filters.regex(r"^admset#"))
 async def adminsettings_cb(client: Client, query: CallbackQuery):
     uid = query.from_user.id if query.from_user else None
     if not is_owner(uid):
-        logger.warning(f"🚫 ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ admset ᴄᴀʟʟʙᴀᴄᴋ ɪɢɴᴏʀᴇᴅ | uid={uid}")
         return
 
     parts = query.data.split("#")
@@ -230,7 +226,6 @@ async def adminsettings_cb(client: Client, query: CallbackQuery):
         text, markup = _render_main_panel(cfg)
         await query.message.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML, disable_web_page_preview=True)
         await query.answer(f"✅ {key} -> {'ON' if new_val else 'OFF'}")
-        logger.info(f"🔧 ᴀᴅᴍɪɴ ᴛᴏɢɢʟᴇ | uid={uid} key={key} val={new_val}")
         return
 
     if action == "menu" and len(parts) >= 3:
@@ -271,7 +266,6 @@ async def adminsettings_cb(client: Client, query: CallbackQuery):
         text, markup = _render_edit_panel(key, cfg)
         await query.message.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML, disable_web_page_preview=True)
         await query.answer(f"✅ {key} ᴜᴘᴅᴀᴛᴇᴅ")
-        logger.info(f"🔧 ᴀᴅᴍɪɴ ᴠᴀʟᴜᴇ | uid={uid} key={key} val={val}")
         return
 
     if action == "prompt" and len(parts) >= 3:
@@ -317,7 +311,6 @@ async def adminsettings_cb(client: Client, query: CallbackQuery):
             text, markup = _render_main_panel(cfg)
             await query.message.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML, disable_web_page_preview=True)
             await query.answer("🧹 ᴄᴀᴄʜᴇ ᴄʟᴇᴀʀᴇᴅ!", show_alert=True)
-            logger.info(f"🧹 ᴀᴅᴍɪɴ ᴄʟᴇᴀʀᴇᴅ ᴄᴀᴄʜᴇ | uid={uid}")
             return
         if sub == "dbping":
             t0 = time.perf_counter()
@@ -339,7 +332,6 @@ async def adminsettings_cb(client: Client, query: CallbackQuery):
             text, markup = _render_main_panel(cfg)
             await query.message.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML, disable_web_page_preview=True)
             await query.answer("✅ ꜱᴇᴛᴛɪɴɢꜱ ʀᴇꜱᴇᴛ!", show_alert=True)
-            logger.info(f"🔄 ᴀᴅᴍɪɴ ʀᴇꜱᴇᴛ ꜱᴇᴛᴛɪɴɢꜱ | uid={uid}")
             return
         cfg = await db.get_admin_settings(force_refresh=True)
         text, markup = _render_main_panel(cfg)
@@ -399,5 +391,4 @@ async def adminsettings_fsm_input(client: Client, message: Message):
     except Exception:
         pass
     await message.reply_text(f"✅ ᴜᴘᴅᴀᴛᴇᴅ <code>{key}</code> = <code>{str(val)[:100]}</code>", parse_mode=enums.ParseMode.HTML, quote=True)
-    logger.info(f"🔧 ᴀᴅᴍɪɴ ꜰꜱᴍ ꜱᴇᴛ | uid={uid} key={key}")
     message.stop_propagation()

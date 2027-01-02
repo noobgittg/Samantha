@@ -11,11 +11,9 @@ from info import ADMINS, LOG_CHANNEL
 from database.ia_filterdb import save_file as original_save_file, get_file_details, get_search_results
 from utils import temp
 
-# -------------------- LOGGING (production‑grade) --------------------
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# Metrics counters
 metrics = {
     "index_requests": 0,
     "index_success": 0,
@@ -26,13 +24,9 @@ metrics = {
     "cache_miss": 0
 }
 
-# -------------------- DUAL‑DB LOAD BALANCER --------------------
-# Assumes your existing database module provides two connections: db_primary, db_replica
-# If not, adjust the import accordingly. Here we create a simple wrapper.
 class DualDB:
     def __init__(self):
-        # You can replace these with actual DB clients (e.g. motor.motor_tornado)
-        self.primary = None   # set from your existing db connection
+        self.primary = None
         self.replica = None
         self._counter = 0
 
@@ -45,12 +39,10 @@ class DualDB:
             return success, status
         except Exception as e:
             metrics["index_errors"] += 1
-            logger.error(f"db save error: {e}")
             return False, 2
 
     async def get_file(self, file_id):
         """Read from replica, fallback to primary"""
-        # round‑robin read balancing
         self._counter += 1
         if self._counter % 2 == 0 and self.replica:
             try:
@@ -68,7 +60,6 @@ class DualDB:
 
 db = DualDB()
 
-# -------------------- IN‑MEMORY CACHE (TTL, NO REDIS) --------------------
 class TTLCache:
     def __init__(self, ttl_seconds=300):
         self._cache: Dict[str, Tuple[Any, float]] = {}
@@ -95,12 +86,10 @@ class TTLCache:
 
 cache = TTLCache(ttl_seconds=180)
 
-# Decorator for caching search results
 def cached(ttl=180):
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            # build a simple key
             key = f"{func.__name__}:{str(args)}:{str(kwargs)}"
             cached_result = await cache.get(key)
             if cached_result is not None:
@@ -111,7 +100,6 @@ def cached(ttl=180):
         return wrapper
     return decorator
 
-# -------------------- FIXED INDEXING LOGIC (cursor‑based) --------------------
 lock = asyncio.Lock()
 
 @Client.on_callback_query(filters.regex(r"^index"))
@@ -157,7 +145,6 @@ async def index_files(bot, query):
 
     asyncio.create_task(index_files_to_db(int(last_msg_id), chat, msg, bot))
     metrics["index_requests"] += 1
-    logger.info(f"📥 ɪɴᴅᴇxɪɴɢ ꜱᴛᴀʀᴛᴇᴅ ꜰᴏʀ ᴄʜᴀᴛ: {chat} ʙʏ ᴜꜱᴇʀ: {from_user}")
 
 @Client.on_message(
     (filters.forwarded | (filters.regex(r"(https://)?(t\.me|telegram\.me|telegram\.dog)/(c/)?(\d+|[a-zA-Z_0-9]+)/(\d+)$")) & filters.text)
@@ -217,7 +204,6 @@ async def send_for_index(bot, message):
         await message.reply("✅ ʀᴇǫᴜᴇꜱᴛ ꜱᴇɴᴛ! ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ ꜰᴏʀ ᴍᴏᴅᴇʀᴀᴛᴏʀ ᴀᴘᴘʀᴏᴠᴀʟ ⏳")
 
     except Exception as e:
-        logger.exception(e)
         await message.reply(f"⚠️ ᴇʀʀᴏʀ: `{e}`")
 
 @Client.on_message(filters.command("setskip") & filters.user(ADMINS))
@@ -231,10 +217,9 @@ async def set_skip_number(_, message):
     except ValueError:
         await message.reply("❌ ꜱᴋɪᴘ ɴᴜᴍʙᴇʀ ᴍᴜꜱᴛ ʙᴇ ᴀɴ ɪɴᴛᴇɢᴇʀ.")
 
-# -------------------- FIXED & OPTIMIZED INDEXING ENGINE --------------------
 async def index_files_to_db(last_msg_id, chat, msg, bot):
     total_files = duplicate = errors = deleted = no_media = unsupported = 0
-    current = 0  # count of processed messages
+    current = 0
 
     async with lock:
         try:
@@ -249,16 +234,13 @@ async def index_files_to_db(last_msg_id, chat, msg, bot):
                         f"📦 ꜱᴀᴠᴇᴅ: `{total_files}`\n⚙️ ᴅᴜᴘʟɪᴄᴀᴛᴇꜱ: `{duplicate}`\n"
                         f"🗑 ᴅᴇʟᴇᴛᴇᴅ: `{deleted}`\n📄 ɴᴏɴ-ᴍᴇᴅɪᴀ: `{no_media + unsupported}`\n⚠️ ᴇʀʀᴏʀꜱ: `{errors}`"
                     )
-                    logger.info("🛑 ɪɴᴅᴇxɪɴɢ ᴄᴀɴᴄᴇʟʟᴇᴅ ʙʏ ᴜꜱᴇʀ.")
                     break
 
                 current += 1
 
-                # Skip messages as per /setskip value
                 if current <= skip:
                     continue
 
-                # Progress update every 80 messages
                 if current % 80 == 0:
                     await msg.edit_text(
                         f"⚙️ ᴘʀᴏɢʀᴇꜱꜱ ᴜᴘᴅᴀᴛᴇ\n\n"
@@ -289,7 +271,6 @@ async def index_files_to_db(last_msg_id, chat, msg, bot):
                 media.file_type = message.media.value
                 media.caption = message.caption
 
-                # Use dual‑db save
                 success, status = await db.save_file(media)
                 if success:
                     total_files += 1
@@ -303,18 +284,14 @@ async def index_files_to_db(last_msg_id, chat, msg, bot):
                 f"📦 ᴛᴏᴛᴀʟ ꜱᴀᴠᴇᴅ: `{total_files}`\n⚙️ ᴅᴜᴘʟɪᴄᴀᴛᴇꜱ: `{duplicate}`\n"
                 f"🗑 ᴅᴇʟᴇᴛᴇᴅ: `{deleted}`\n📄 ɴᴏɴ-ᴍᴇᴅɪᴀ: `{no_media + unsupported}`\n⚠️ ᴇʀʀᴏʀꜱ: `{errors}`"
             )
-            logger.info(f"✅ ɪɴᴅᴇxɪɴɢ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ᴄʜᴀᴛ {chat} ᴡɪᴛʜ {total_files} ꜰɪʟᴇꜱ ꜱᴀᴠᴇᴅ.")
 
         except FloodWait as e:
-            # Required sleep – kept as it's mandatory for Telegram rate limits
             from plugins.flood_shield import open_breaker
             wait_s = int(getattr(e, 'value', 0) or 0)
             if wait_s > 20:
                 open_breaker(chat, wait_s, 'index')
             else:
                 await asyncio.sleep(wait_s)
-            logger.warning(f"⏳ FloodWait {e.value}s – retrying...")
         except Exception as e:
-            logger.exception(e)
             await msg.edit(f"⚠️ ᴇʀʀᴏʀ ᴏᴄᴄᴜʀʀᴇᴅ: `{e}`")
 

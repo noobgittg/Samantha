@@ -114,7 +114,6 @@ class DBPool:
             await asyncio.wait_for(client.admin.command("ping"), timeout=timeout)
             return True
         except Exception as exc:
-            logger.warning("MongoDB %s ping failed: %s", "secondary" if secondary else "primary", exc)
             return False
 
     async def reconnect(self, secondary: bool = False) -> bool:
@@ -147,13 +146,13 @@ class DBPool:
                 try:
                     hook(secondary)
                 except Exception as exc:
-                    logger.warning("Reconnect hook error (%s): %s", "secondary" if secondary else "primary", exc)
+                    pass
 
         ok = await self.ping(secondary=secondary)
         if ok:
-            logger.info("MongoDB %s pool reconnected.", "secondary" if secondary else "primary")
+            pass
         else:
-            logger.error("MongoDB %s pool reconnect ping failed.", "secondary" if secondary else "primary")
+            pass
         return ok
 
     async def ensure_connected(self, secondary: bool = False) -> bool:
@@ -187,16 +186,16 @@ class DBPool:
         try:
             await collection.create_index(keys, background=True, **kwargs)
         except PyMongoError as exc:
-            logger.debug("Index creation skipped/warn on %s: %s", collection.name, exc)
+            pass
         except Exception as exc:
-            logger.debug("Index creation error on %s: %s", collection.name, exc)
+            pass
 
     @staticmethod
     async def _run_index_hook(hook: IndexHook) -> None:
         try:
             await hook()
         except Exception as exc:
-            logger.debug("Index hook warning: %s", exc)
+            pass
 
     async def startup_init(self) -> Dict[str, Any]:
         primary_coro = self.ensure_connected(secondary=False)
@@ -208,12 +207,6 @@ class DBPool:
             secondary_ok = None
 
         indexes_ok = await self.ensure_indexes() if primary_ok else False
-        logger.info(
-            "DBPool startup | primary=%s | secondary=%s | indexes=%s",
-            primary_ok,
-            secondary_ok if secondary_ok is not None else "disabled",
-            indexes_ok,
-        )
         return {
             "primary": primary_ok,
             "secondary": secondary_ok,

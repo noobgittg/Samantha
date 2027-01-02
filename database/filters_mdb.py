@@ -49,7 +49,7 @@ async def add_filter(grp_id, text, reply_text, btn, file, alert) -> None:
         await mycol.update_one({"text": str(text)}, {"$set": data}, upsert=True)
         invalidate_filter_cache(grp_id)
     except Exception:
-        logger.exception("Some error occured!", exc_info=True)
+        pass
 
 
 async def find_filter(group_id, name) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:

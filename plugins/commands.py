@@ -21,9 +21,8 @@ logger = logging.getLogger(__name__)
 
 BATCH_FILES = {}
 
-# ---------- In‑Memory Cache for get_file_details (TTL = 5 minutes) ----------
 _file_cache = {}
-_CACHE_TTL = 300  # seconds
+_CACHE_TTL = 300
 
 async def cached_get_file_details(file_id: str):
     now = time.time()
@@ -36,7 +35,42 @@ async def cached_get_file_details(file_id: str):
     data = await get_file_details(file_id)
     _file_cache[file_id] = (data, now)
     return data
-# ---------------------------------------------------------------------------
+
+async def _safe_reply_start(message, caption: str, reply_markup: InlineKeyboardMarkup):
+    media = random.choice(PICS) if PICS else NOR_IMG
+    safe_cap = (caption or "")[:1024]
+    low = str(media or "").strip().lower().split("?", 1)[0].split("#", 1)[0]
+    try:
+        if media:
+            if low.endswith((".mp4", ".m4v", ".mov", ".webm", ".mkv")):
+                return await message.reply_video(
+                    video=media,
+                    caption=safe_cap,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            if low.endswith((".gif", ".tgs")):
+                return await message.reply_animation(
+                    animation=media,
+                    caption=safe_cap,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            return await message.reply_photo(
+                photo=media,
+                caption=safe_cap,
+                reply_markup=reply_markup,
+                parse_mode=enums.ParseMode.HTML,
+            )
+    except Exception:
+        pass
+    return await message.reply_text(
+        text=caption,
+        reply_markup=reply_markup,
+        parse_mode=enums.ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
 
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
@@ -52,21 +86,32 @@ async def start(client, message):
             InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧𝗼 𝗠𝗲 ❤️", callback_data="donate")
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await message.reply_photo(
-            photo=(random.choice(PICS) if PICS else NOR_IMG),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
+        mention = message.from_user.mention if message.from_user else (message.chat.title or "Friend")
+        await _safe_reply_start(
+            message,
+            script.START_TXT.format(mention, temp.U_NAME, temp.B_NAME),
+            reply_markup,
         )
         if not await db.get_chat(message.chat.id):
-            total = await client.get_chat_members_count(message.chat.id)
-            await client.send_message(LOG_CHANNEL, script.LOG_TEXT_G.format(message.chat.title, message.chat.id, total, "Unknown"))
+            try:
+                total = await client.get_chat_members_count(message.chat.id)
+            except Exception:
+                total = 0
+            if LOG_CHANNEL:
+                try:
+                    await client.send_message(LOG_CHANNEL, script.LOG_TEXT_G.format(message.chat.title, message.chat.id, total, "Unknown"))
+                except Exception:
+                    pass
             await db.add_chat(message.chat.id, message.chat.title)
         return
 
-    if not await db.is_user_exist(message.from_user.id):
+    if message.from_user and not await db.is_user_exist(message.from_user.id):
         await db.add_user(message.from_user.id, message.from_user.first_name)
-        await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
+        if LOG_CHANNEL:
+            try:
+                await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
+            except Exception:
+                pass
 
     if len(message.command) != 2:
         buttons = [[
@@ -77,14 +122,14 @@ async def start(client, message):
             InlineKeyboardButton("Hᴇʟᴩ 🕸️", callback_data="help"),
             InlineKeyboardButton("Aʙᴏᴜᴛ ✨", callback_data="about")
             ],[
-            InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧ᴏ 𝗠ᴇ ❤️", callback_data="donate")
+            InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧𝗼 𝗠𝗲 ❤️", callback_data="donate")
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await message.reply_photo(
-            photo=(random.choice(PICS) if PICS else NOR_IMG),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
+        mention = message.from_user.mention if message.from_user else "Friend"
+        await _safe_reply_start(
+            message,
+            script.START_TXT.format(mention, temp.U_NAME, temp.B_NAME),
+            reply_markup,
         )
         return
 
@@ -128,14 +173,14 @@ async def start(client, message):
             InlineKeyboardButton("Hᴇʟᴩ 🕸️", callback_data="help"),
             InlineKeyboardButton("Aʙᴏᴜᴛ ✨", callback_data="about")
             ],[
-            InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧ᴏ 𝗠ᴇ ❤️", callback_data="donate")
+            InlineKeyboardButton("𝗗𝗼𝗻𝗮𝘁𝗲 𝗧𝗼 𝗠𝗲 ❤️", callback_data="donate")
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await message.reply_photo(
-            photo=(random.choice(PICS) if PICS else NOR_IMG),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
+        mention = message.from_user.mention if message.from_user else "Friend"
+        await _safe_reply_start(
+            message,
+            script.START_TXT.format(mention, temp.U_NAME, temp.B_NAME),
+            reply_markup,
         )
         return
 
@@ -146,7 +191,6 @@ async def start(client, message):
         file_id = data
         pre = ""
 
-    # --------------------- BATCH (JSON) ---------------------
     if data.split("-", 1)[0] == "BATCH":
         sts = await message.reply("🔄 **ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ...**")
         file_id = data.split("-", 1)[1]
@@ -171,7 +215,6 @@ async def start(client, message):
                                                           file_size='' if size is None else size,
                                                           file_caption='' if f_caption is None else f_caption)
                 except Exception as e:
-                    logger.exception(e)
                     f_caption = f_caption
             if f_caption is None:
                 f_caption = f"{title}"
@@ -189,7 +232,6 @@ async def start(client, message):
                     open_breaker(message.chat.id, wait_s, 'batch')
                     break
                 await asyncio.sleep(wait_s)
-                logger.warning(f"Floodwait of {e.value} sec.")
                 await client.send_cached_media(
                     chat_id=message.from_user.id,
                     file_id=msg.get("file_id"),
@@ -197,12 +239,10 @@ async def start(client, message):
                     protect_content=msg.get('protect', False),
                 )
             except Exception as e:
-                logger.warning(e, exc_info=True)
                 continue
         await sts.delete()
         return
 
-    # --------------------- BATCH (DSTORE) ---------------------
     elif data.split("-", 1)[0] == "DSTORE":
         sts = await message.reply("🔄 **ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ...**")
         b_string = data.split("-", 1)[1]
@@ -222,7 +262,6 @@ async def start(client, message):
                                                               file_size=getattr(media, 'file_size', ''),
                                                               file_caption=getattr(msg, 'caption', ''))
                     except Exception as e:
-                        logger.exception(e)
                         f_caption = getattr(msg, 'caption', '')
                 else:
                     media = getattr(msg, msg.media.value) if msg.media else None
@@ -239,7 +278,6 @@ async def start(client, message):
                     await asyncio.sleep(wait_s)
                     await msg.copy(message.chat.id, caption=f_caption, protect_content=True if protect == "/pbatch" else False)
                 except Exception as e:
-                    logger.exception(e)
                     continue
             elif msg.empty:
                 continue
@@ -255,12 +293,10 @@ async def start(client, message):
                     await asyncio.sleep(wait_s)
                     await msg.copy(message.chat.id, protect_content=True if protect == "/pbatch" else False)
                 except Exception as e:
-                    logger.exception(e)
                     continue
         await sts.delete()
         return
 
-    # --------------------- SINGLE FILE ---------------------
     files_ = await cached_get_file_details(file_id)
     if not files_:
         pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
@@ -286,7 +322,6 @@ async def start(client, message):
                                                    file_size='' if size is None else size,
                                                    file_caption='' if f_caption is None else f_caption)
         except Exception as e:
-            logger.exception(e)
             f_caption = f_caption
     if f_caption is None:
         f_caption = f"{files.file_name}"
@@ -311,7 +346,6 @@ async def start(client, message):
     await message.reply_text("✅ **ғɪʟᴇ sᴇɴᴛ sᴜᴄᴄᴇssғᴜʟʟʏ !**")
     return
 
-# --------------------- CHANNEL INFO ---------------------
 @Client.on_message(filters.command('channel') & filters.user(ADMINS))
 async def channel_info(bot, message):
     if isinstance(CHANNELS, (int, str)):
@@ -339,7 +373,6 @@ async def channel_info(bot, message):
         await message.reply_document(file)
         os.remove(file)
 
-# --------------------- LOGS ---------------------
 @Client.on_message(filters.command('logs') & filters.user(ADMINS))
 async def log_file(bot, message):
     try:
@@ -347,7 +380,6 @@ async def log_file(bot, message):
     except Exception as e:
         await message.reply(str(e))
 
-# --------------------- DELETE SINGLE FILE ---------------------
 @Client.on_message(filters.command('delete') & filters.user(ADMINS))
 async def delete(bot, message):
     reply = message.reply_to_message
@@ -386,7 +418,6 @@ async def delete(bot, message):
             await msg.edit('✅ **ғɪʟᴇ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ**')
             return
 
-    # fallback for old indexed files
     result = await Media.collection.delete_many({
         'file_name': media.file_name,
         'file_size': media.file_size,
@@ -407,7 +438,6 @@ async def delete(bot, message):
 
     await msg.edit('❌ **ғɪʟᴇ ɴᴏᴛ ғᴏᴜɴᴅ ɪɴ ᴅᴀᴛᴀʙᴀsᴇ**')
 
-# --------------------- DELETE ALL INDEXED FILES ---------------------
 @Client.on_message(filters.command('deleteall') & filters.user(ADMINS))
 async def delete_all_index(bot, message):
     await message.reply_text(
@@ -428,7 +458,6 @@ async def delete_all_index_confirm(bot, message):
     await message.answer("✅ ᴀʟʟ ғɪʟᴇs ᴅᴇʟᴇᴛᴇᴅ")
     await message.message.edit('✅ **sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ᴀʟʟ ɪɴᴅᴇxᴇᴅ ғɪʟᴇs.**')
 
-# --------------------- GROUP SETTINGS ---------------------
 @Client.on_message(filters.command('settings'))
 async def settings(client, message):
     userid = message.from_user.id if message.from_user else None
@@ -562,7 +591,6 @@ async def save_template(client, message):
     await save_group_settings(grp_id, 'template', template)
     await sts.edit(f"✅ **sᴜᴄᴄᴇssғᴜʟʟʏ ᴄʜᴀɴɢᴇᴅ ᴛᴇᴍᴘʟᴀᴛᴇ ғᴏʀ {title} ᴛᴏ:**\n\n{template}")
 
-# --------------------- REQUEST HANDLER ---------------------
 @Client.on_message((filters.command(["request", "Request"]) | filters.regex("#request") | filters.regex("#Request")) & filters.group)
 async def requests(bot, message):
     if REQST_CHANNEL is None or SUPPORT_CHAT_ID is None:
@@ -638,7 +666,6 @@ async def requests(bot, message):
         btn = [[InlineKeyboardButton('Vɪᴇᴡ Rᴇᴏ̨ᴜᴇsᴛ', url=f"{req_link}")]]
         await message.reply_text("<b>✅ ʏᴏᴜʀ ʀᴇǫᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴀᴅᴅᴇᴅ. ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn))
 
-# --------------------- SEND MESSAGE TO USER ---------------------
 @Client.on_message(filters.command("send") & filters.user(ADMINS))
 async def send_msg(bot, message):
     if message.reply_to_message:
@@ -664,7 +691,6 @@ async def send_msg(bot, message):
     else:
         await message.reply_text("⚠️ ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴡɪᴛʜ /send ᴜsᴇʀɪᴅ")
 
-# --------------------- DELETE FILES BY KEYWORD ---------------------
 @Client.on_message(filters.command("deletefiles") & filters.user(ADMINS))
 async def deletemultiplefiles(bot, message):
     if message.chat.type != enums.ChatType.PRIVATE:

@@ -21,7 +21,6 @@ pytz==2024.1
 python-dotenv==1.0.1
 aiofiles==23.2.1
 
-git+https://github.com/Joelkb/cinemagoer.git
 
 chardet==5.2.0
 
